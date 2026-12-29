@@ -1,0 +1,19 @@
+# For a Portainer stack (or `podman compose`). Build the image first, see README.md.
+services:
+  workspace:
+    image: localhost/personal-workspace:latest
+    pull_policy: never
+    restart: always
+    environment:
+      WORKSPACE_PASSWORD: ${WORKSPACE_PASSWORD:?set WORKSPACE_PASSWORD}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      CLAUDE_WEB_ACCESS: ${CLAUDE_WEB_ACCESS:-on}
+      COOKIE_SECURE: ${COOKIE_SECURE:-off}
+    ports:
+      - '${PORT:-3000}:3000'
+    volumes:
+      - workspace-data:/data
+
+volumes:
+  workspace-data:
