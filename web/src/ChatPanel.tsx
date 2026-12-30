@@ -5,7 +5,7 @@ import { api, streamChat } from './api.ts';
 import { attempt, Markdown } from './ui.tsx';
 
 type Shown = { role: 'user' | 'assistant'; content: string; tools: ToolUse[]; commands: CommandCard[] };
-type ServerInfo = { target: string; publicKey: string } | null;
+type ServerInfo = { target: string; publicKey: string } | null | undefined;
 
 export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChanged: () => void }) {
   const [chats, setChats] = useState<Conversation[]>([]);
@@ -13,7 +13,7 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
   const [messages, setMessages] = useState<Shown[]>([]);
   const [input, setInput] = useState('');
   const [usePage, setUsePage] = useState(true);
-  const [server, setServer] = useState<ServerInfo>(null);
+  const [server, setServer] = useState<ServerInfo>();
   const [serverChat, setServerChat] = useState(false);
   const [running, setRunning] = useState(false);
   const stop = useRef<AbortController>(null);
@@ -89,19 +89,14 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
         </select>
         {chatId && !running && <button className="danger" onClick={remove}>Delete</button>}
       </div>
-      {server && (chatId === null ? (
+      {chatId === null && server !== undefined && (
         <label className="row">
-          <input type="checkbox" checked={serverChat} onChange={(e) => setServerChat(e.target.checked)} />
-          Server mode
+          <input type="checkbox" checked={serverChat} disabled={!server} onChange={(e) => setServerChat(e.target.checked)} />
+          Server mode{!server && ' (not set up)'}
         </label>
-      ) : null)}
-      {server && serverChat && (
-        <details className="server-mode">
-          <summary>Commands run on {server.target}</summary>
-          <p>Add this line to <code>~/.ssh/authorized_keys</code> for that user:</p>
-          <pre>{server.publicKey}</pre>
-        </details>
       )}
+      {chatId === null && server === null && <ServerSetup />}
+      {server && serverChat && <ServerKey {...server} />}
       <div className="messages" aria-live="polite">
         {messages.map((m, i) => (
           <article key={i} className={m.role}>
@@ -160,5 +155,29 @@ function Command({ card, live }: { card: CommandCard; live: boolean }) {
       )}
       {card.output && <details><summary>Output</summary><pre className="output">{card.output}</pre></details>}
     </div>
+  );
+}
+
+function ServerSetup() {
+  return (
+    <details className="server-mode">
+      <summary>Let Claude run commands on your server</summary>
+      <p>In your Portainer stack, set these environment variables and redeploy:</p>
+      <pre>{'SSH_HOST=host.containers.internal\nSSH_USER=claude'}</pre>
+      <p>The user must exist on the server. Every command waits for your approval.</p>
+    </details>
+  );
+}
+
+function ServerKey({ target, publicKey }: { target: string; publicKey: string }) {
+  const user = target.split('@')[0];
+  return (
+    <details className="server-mode">
+      <summary>Commands run on {target}</summary>
+      <p>Once only, run this on the server to let the website in:</p>
+      <pre>{`sudo -u ${user} mkdir -p -m 700 ~${user}/.ssh
+echo '${publicKey}' | sudo -u ${user} tee -a ~${user}/.ssh/authorized_keys
+sudo chmod 600 ~${user}/.ssh/authorized_keys`}</pre>
+    </details>
   );
 }

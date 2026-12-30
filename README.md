@@ -122,13 +122,7 @@ A command you approve can delete data for good, and anyone with your website pas
    ```
 
 2. Set `SSH_HOST=host.containers.internal` and `SSH_USER=claude` in the Portainer stack and redeploy.
-3. In the website, open the chat, tick **Server mode** and open **Commands run on …** to see the public key. On the server, add it:
-
-   ```
-   sudo install -d -m 700 -o claude -g claude /home/claude/.ssh
-   echo '<public key>' | sudo tee -a /home/claude/.ssh/authorized_keys
-   sudo chown claude:claude /home/claude/.ssh/authorized_keys
-   ```
+3. In the website, choose **New chat**, tick **Server mode** and open **Commands run on …**. It shows three commands that let the website in; run them on the server once.
 
 The user cannot see rootful Podman containers. To let it list them without being able to change them, run `sudo visudo -f /etc/sudoers.d/claude` and add (check the path with `command -v podman`):
 
