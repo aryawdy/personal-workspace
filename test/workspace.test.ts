@@ -224,3 +224,11 @@ test('DATABASE_URL is required, and a bad one is not repeated in the error', () 
     assert.throws(() => loadConfig(env(bad)), (e: Error) => /DATABASE_URL/.test(e.message) && !e.message.includes('hunter2'));
   }
 });
+
+test('PORT can be set, defaults to 3000 and must be valid', () => {
+  const load = (PORT?: string) => loadConfig({ WORKSPACE_PASSWORD: 'test-password', DATABASE_URL: 'postgres://u:p@db/x', PORT }).port;
+  assert.equal(load(), 3000);
+  assert.equal(load('8092'), 8092);
+  assert.throws(() => load('abc'), /PORT/);
+  assert.throws(() => load('70000'), /PORT/);
+});

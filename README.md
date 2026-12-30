@@ -70,9 +70,9 @@ Every push to `main` runs the tests, builds the image, publishes it to `ghcr.io/
    - `WORKSPACE_PASSWORD`
    - `DATABASE_URL`
    - `CLAUDE_CODE_OAUTH_TOKEN`
-   - `PORT` (only if 3000 is taken)
+   - `PORT` (optional, 3000 if not set)
 
-   Deploy, then open `http://<server>:3000`. When replacing an older stack, remove it first without removing its volumes, and give the new one the same name so it keeps the `workspace-data` volume.
+   Deploy, then open `http://<server>:<PORT>`. When replacing an older stack, remove it first without removing its volumes, and give the new one the same name so it keeps the `workspace-data` volume.
 
 4. So the container starts again after a reboot, run once on the server.
 

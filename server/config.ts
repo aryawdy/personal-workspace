@@ -27,6 +27,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!/^postgres(ql)?:\/\//.test(databaseUrl) || !URL.canParse(databaseUrl)) {
     throw new Error('Set DATABASE_URL to postgres://user:password@host:5432/database. Special characters in the password must be URL-encoded.');
   }
+  const port = Number(env.PORT || 3000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a number from 1 to 65535.');
   const sshHost = env.SSH_HOST ?? '';
   const sshUser = env.SSH_USER ?? '';
   // A leading dash would be read by ssh as an option.
@@ -39,7 +41,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sshPort: Number(env.SSH_PORT || 22),
     databaseUrl,
     password,
-    port: Number(env.PORT || 3000),
+    port,
     host: env.HOST || '127.0.0.1',
     dataDir: resolve(env.DATA_DIR || 'data'),
     oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN ?? '',
