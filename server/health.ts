@@ -1,33 +1,78 @@
 import http from 'node:http';
 import https from 'node:https';
 import type { Store } from './db.ts';
+import type { Execute } from './remote.ts';
 
-export type Probe = { status: 'up' | 'down'; latency: number | null };
+export type Probe = { status: 'up' | 'down'; latency: number | null; reason: string };
+export type Container = { up: boolean; text: string };
+export type ListContainers = () => Promise<Map<string, Container>>;
 
 /** Any answer below 500 counts as up: login pages and redirects mean the service is running. */
 export function probe(url: string, timeoutMs = 5000): Promise<Probe> {
   return new Promise((done) => {
     const started = performance.now();
-    const down = () => done({ status: 'down', latency: null });
+    const signal = AbortSignal.timeout(timeoutMs);
+    const failed = (error: NodeJS.ErrnoException) => done({
+      status: 'down', latency: null,
+      reason: signal.aborted ? `no answer in ${timeoutMs / 1000} s` : error.code ?? error.message,
+    });
     try {
       const client = url.startsWith('https:') ? https : http;
       // Homelab services often use self-signed certificates; only reachability is checked, nothing is sent.
-      const request = client.request(url, { method: 'GET', rejectUnauthorized: false, signal: AbortSignal.timeout(timeoutMs) }, (response) => {
+      const request = client.request(url, { method: 'GET', rejectUnauthorized: false, signal }, (response) => {
         const latency = Math.round(performance.now() - started);
-        done((response.statusCode ?? 500) < 500 ? { status: 'up', latency } : { status: 'down', latency });
+        const code = response.statusCode ?? 500;
+        done(code < 500 ? { status: 'up', latency, reason: '' } : { status: 'down', latency, reason: `HTTP ${code}` });
         response.destroy();
       });
-      request.on('error', down);
+      request.on('error', failed);
       request.end();
-    } catch {
-      down();
+    } catch (error) {
+      failed(error as Error);
     }
   });
 }
 
-export async function checkServices(store: Store): Promise<void> {
-  await Promise.all((await store.listServices()).filter((s) => s.url).map(async (service) => {
-    const result = await probe(service.url);
-    await store.setServiceStatus(service.id, service.url, result.status, result.latency);
+// Run by the website itself, without approval: it is fixed text and only lists containers.
+const LIST_COMMAND = 'sudo -n podman ps -a --format "{{.Names}}|{{.State}}|{{.Status}}"';
+
+export function parseContainers(output: string): Map<string, Container> {
+  const containers = new Map<string, Container>();
+  for (const line of output.split('\n')) {
+    const [name, state, ...rest] = line.trim().split('|');
+    if (!name || !state || rest.length === 0) continue;
+    const status = rest.join('|');
+    containers.set(name.toLowerCase(), {
+      up: state === 'running' && !status.includes('(unhealthy)'),
+      text: status || state,
+    });
+  }
+  return containers;
+}
+
+export function containerList(execute: Execute): ListContainers {
+  let lastError = '';
+  return async () => {
+    const { exit, output } = await execute(LIST_COMMAND, AbortSignal.timeout(20_000));
+    const error = exit === 0 ? '' : output.trim().slice(0, 200);
+    if (error && error !== lastError) console.error(`Container status is unavailable: ${error}`);
+    lastError = error;
+    return exit === 0 ? parseContainers(output) : new Map();
+  };
+}
+
+/** A service named like a container takes its status from Podman; the URL check is for the rest. */
+export async function checkServices(store: Store, list?: ListContainers): Promise<void> {
+  const containers = (await list?.()) ?? new Map<string, Container>();
+  await Promise.all((await store.listServices()).map(async (service) => {
+    const container = containers.get(service.name.trim().toLowerCase());
+    const page = service.url ? await probe(service.url) : undefined;
+    let status: 'up' | 'down' | 'unknown' = page?.status ?? 'unknown';
+    let detail = page?.reason ? `URL check: ${page.reason}` : '';
+    if (container) {
+      status = container.up ? 'up' : 'down';
+      detail = [container.text, page?.reason && `URL not reachable from the website (${page.reason})`].filter(Boolean).join(' · ');
+    }
+    await store.setServiceStatus(service.id, service.url, status, page?.latency ?? null, detail);
   }));
 }

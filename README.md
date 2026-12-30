@@ -132,6 +132,10 @@ claude ALL=(root) NOPASSWD: /usr/bin/podman ps *
 
 To bring your projects into the workspace, start a Server mode chat and ask: "List the projects and containers on my server and add each to the homelab services, with a page for each project."
 
+Once Server mode is set up, the website also lists containers every minute by itself, without approval (`sudo -n podman ps -a`, nothing else). A service named exactly like a container takes its green or red dot from that, so it works without a URL.
+
+**Show previews** on the Homelab page embeds each service's URL, loaded by your browser. Previews show the signed-out page in Chrome and Edge. Sites that forbid embedding stay blank, and an `https` workspace cannot show `http` services.
+
 Commands are kept in the chat history and in the container log. A command is stopped after 2 minutes, and a request left unanswered for 10 minutes is dropped.
 
 ## Backup

@@ -8,7 +8,7 @@ import { createAuth } from './auth.ts';
 import { claudeRunner } from './claude/agent.ts';
 import { loadConfig } from './config.ts';
 import { openStore, type Store } from './db.ts';
-import { checkServices } from './health.ts';
+import { checkServices, containerList } from './health.ts';
 import { connect } from './postgres.ts';
 import { ensureKey, sshExecute } from './remote.ts';
 
@@ -32,7 +32,8 @@ const auth = createAuth(config.password, await store.setting('cookie_secret', ()
 const serverMode = config.sshHost && config.sshUser
   ? { execute: sshExecute(config), target: `${config.sshUser}@${config.sshHost}`, publicKey: ensureKey(config) }
   : undefined;
-const app = createApp({ store, auth, config, runClaude: claudeRunner(config, store), serverMode });
+const containers = serverMode && containerList(serverMode.execute);
+const app = createApp({ store, auth, config, runClaude: claudeRunner(config, store), serverMode, containers });
 
 if (existsSync('dist/index.html')) {
   app.use('*', serveStatic({ root: './dist' }));
@@ -44,7 +45,7 @@ async function check() {
   if (checking) return;
   checking = true;
   try {
-    await checkServices(store);
+    await checkServices(store, containers);
   } catch (error) {
     console.error(`Status check failed: ${(error as Error).message}`);
   } finally {

@@ -5,6 +5,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { COOKIE, SESSION_SECONDS, type Auth } from './auth.ts';
 import type { RunClaude } from './claude/agent.ts';
 import type { Config } from './config.ts';
+import type { ListContainers } from './health.ts';
 import type { Execute } from './remote.ts';
 import { Conflict, Invalid, NotFound, type Store } from './db.ts';
 import { chatRoutes } from './routes/chat.ts';
@@ -12,16 +13,18 @@ import { boardRoutes } from './routes/boards.ts';
 import { pageRoutes } from './routes/pages.ts';
 import { serviceRoutes } from './routes/services.ts';
 
-export type Deps = { store: Store; auth: Auth; config: Config; runClaude: RunClaude; serverMode?: { execute: Execute; target: string; publicKey: string } };
+export type Deps = { store: Store; auth: Auth; config: Config; runClaude: RunClaude; serverMode?: { execute: Execute; target: string; publicKey: string }; containers?: ListContainers };
 
-export function createApp({ store, auth, config, runClaude, serverMode }: Deps) {
+export function createApp({ store, auth, config, runClaude, serverMode, containers }: Deps) {
   const app = new Hono();
 
   app.use(secureHeaders({
     // Remote images are blocked so injected Markdown cannot send workspace content to another server.
     contentSecurityPolicy: {
       defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:'], styleSrc: ["'self'", "'unsafe-inline'"],
-      objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"],
+      objectSrc: ["'none'"],
+      // Service previews embed the service's own page.
+      frameSrc: ['http:', 'https:'], baseUri: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"],
     },
     strictTransportSecurity: false,
   }));
@@ -68,7 +71,7 @@ export function createApp({ store, auth, config, runClaude, serverMode }: Deps) 
 
   app.route('/api/pages', pageRoutes(store));
   app.route('/api/boards', boardRoutes(store));
-  app.route('/api/services', serviceRoutes(store));
+  app.route('/api/services', serviceRoutes(store, containers));
   app.route('/api/chat', chatRoutes(store, runClaude, serverMode?.execute));
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Conversation, Message, ToolUse } from '../../server/db.ts';
 import type { CommandCard } from '../../server/remote.ts';
+import { EFFORTS, MODELS } from '../../server/claude/models.ts';
 import { api, streamChat } from './api.ts';
-import { attempt, Markdown } from './ui.tsx';
+import { attempt, Markdown, useStored } from './ui.tsx';
 
 type Shown = { role: 'user' | 'assistant'; content: string; tools: ToolUse[]; commands: CommandCard[] };
 type ServerInfo = { target: string; publicKey: string } | null | undefined;
@@ -15,6 +16,8 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
   const [usePage, setUsePage] = useState(true);
   const [server, setServer] = useState<ServerInfo>();
   const [serverChat, setServerChat] = useState(false);
+  const [model, setModel] = useStored('chat-model');
+  const [effort, setEffort] = useStored('chat-effort');
   const [running, setRunning] = useState(false);
   const stop = useRef<AbortController>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -56,7 +59,7 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
       setChatId(id);
       setMessages((list) => [...list, { role: 'user', content: text, tools: [], commands: [] }, reply]);
       const show = () => setMessages((list) => [...list.slice(0, -1), { ...reply, tools: [...reply.tools], commands: [...reply.commands] }]);
-      await streamChat(`/chat/${id}/messages`, { text, pageId: usePage ? pageId : null }, controller.signal, (e) => {
+      await streamChat(`/chat/${id}/messages`, { text, pageId: usePage ? pageId : null, model, effort }, controller.signal, (e) => {
         if (e.type === 'text') reply.content += e.text;
         if (e.type === 'tool') reply.tools.push(e.tool);
         if (e.type === 'command') {
@@ -117,6 +120,16 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
             Include this page
           </label>
         )}
+        <div className="row">
+          <select aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
+            <option value="">Default model</option>
+            {MODELS.map((m) => <option key={m} value={m}>{m[0]!.toUpperCase() + m.slice(1)}</option>)}
+          </select>
+          <select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+            <option value="">Default effort</option>
+            {EFFORTS.map((level) => <option key={level} value={level}>Effort: {level}</option>)}
+          </select>
+        </div>
         <textarea aria-label="Message Claude" placeholder="Message Claude" rows={3} value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {

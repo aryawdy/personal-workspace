@@ -13,7 +13,7 @@ export type Card = { id: number; column_id: number; title: string; body: string;
 export type Column = { id: number; board_id: number; name: string; position: number; cards: Card[] };
 export type Service = {
   id: number; name: string; url: string; host: string; tags: string; notes: string;
-  status: 'up' | 'down' | 'unknown'; latency_ms: number | null; checked_at: string | null;
+  status: 'up' | 'down' | 'unknown'; latency_ms: number | null; checked_at: string | null; detail: string;
 };
 export type ServiceInput = { name: string; url?: string; host?: string; tags?: string; notes?: string };
 export type ToolUse = { name: string; summary: string };
@@ -52,6 +52,8 @@ const SCHEMA = [
     id ${ID}, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL, content TEXT NOT NULL, tools JSON NOT NULL DEFAULT '[]', commands JSON NOT NULL DEFAULT '[]',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  // Added after the first release.
+  "ALTER TABLE services ADD COLUMN IF NOT EXISTS detail TEXT NOT NULL DEFAULT ''",
   'CREATE INDEX IF NOT EXISTS revisions_page ON revisions (page_id)',
   'CREATE INDEX IF NOT EXISTS columns_board ON columns (board_id)',
   'CREATE INDEX IF NOT EXISTS cards_column ON cards (column_id)',
@@ -215,15 +217,15 @@ export async function openStore({ sql, transaction, close }: Database) {
     const old = await getService(id);
     const url = checkUrl(change.url ?? old.url);
     // A new address has not been checked yet.
-    const reset = url === old.url ? '' : ", status = 'unknown', latency_ms = NULL, checked_at = NULL";
+    const reset = url === old.url ? '' : ", status = 'unknown', latency_ms = NULL, checked_at = NULL, detail = ''";
     return one<Service>('Service', `UPDATE services SET name = $1, url = $2, host = $3, tags = $4, notes = $5${reset} WHERE id = $6 RETURNING *`,
       [required(change.name ?? old.name, 'Name'), url, change.host ?? old.host, change.tags ?? old.tags, change.notes ?? old.notes, id]);
   }
 
   const deleteService = async (id: number) => { await sql('DELETE FROM services WHERE id = $1', [id]); };
-  const setServiceStatus = async (id: number, url: string, status: 'up' | 'down', latency: number | null) => {
+  const setServiceStatus = async (id: number, url: string, status: Service['status'], latency: number | null, detail = '') => {
     // The URL check drops a result for an address that was edited mid-request.
-    await sql('UPDATE services SET status = $1, latency_ms = $2, checked_at = now() WHERE id = $3 AND url = $4', [status, latency, id, url]);
+    await sql('UPDATE services SET status = $1, latency_ms = $2, detail = $3, checked_at = now() WHERE id = $4 AND url = $5', [status, latency, detail, id, url]);
   };
 
   // ---- chat

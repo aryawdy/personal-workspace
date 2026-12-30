@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Service } from '../../server/db.ts';
 import { api } from './api.ts';
-import { attempt, useData } from './ui.tsx';
+import { attempt, useData, useStored } from './ui.tsx';
 
 const EMPTY = { name: '', url: '', host: '', tags: '', notes: '' };
 type Draft = typeof EMPTY & { id?: number };
@@ -11,6 +11,7 @@ export function Services({ refresh }: { refresh: number }) {
   const [draft, setDraft] = useState<Draft>();
   const [filter, setFilter] = useState('');
   const [checking, setChecking] = useState(false);
+  const [previews, setPreviews] = useStored('service-previews');
 
   useEffect(() => {
     const timer = setInterval(reload, 30_000);
@@ -39,6 +40,9 @@ export function Services({ refresh }: { refresh: number }) {
       <div className="toolbar">
         <h1>Homelab</h1>
         <input type="search" aria-label="Filter services" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <button aria-pressed={previews === 'on'} onClick={() => setPreviews(previews === 'on' ? '' : 'on')}>
+          {previews === 'on' ? 'Hide previews' : 'Show previews'}
+        </button>
         <button onClick={check} disabled={checking}>{checking ? 'Checking…' : 'Check now'}</button>
         <button className="primary" onClick={() => setDraft({ ...EMPTY })}>Add service</button>
       </div>
@@ -66,9 +70,18 @@ export function Services({ refresh }: { refresh: number }) {
             <div className="row">
               <span className={`dot ${s.status}`} role="img" aria-label={s.status} title={s.status} />
               <strong>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.name}</a> : s.name}</strong>
-              <span className="muted push">{s.status === 'down' ? 'down' : s.latency_ms !== null ? `${s.latency_ms} ms` : ''}</span>
+              <span className="muted push">{s.status === 'down' ? 'down' : s.latency_ms !== null ? `${s.latency_ms} ms` : s.status === 'up' ? 'running' : ''}</span>
             </div>
             {(s.host || s.tags) && <p className="muted">{[s.host, s.tags].filter(Boolean).join(' · ')}</p>}
+            {s.detail && <p className="muted">{s.detail}</p>}
+            {previews === 'on' && s.url && (
+              <div className="preview">
+                {/* Sandboxed so it cannot navigate the workspace away. credentialless (Chrome, Edge) loads it without cookies,
+                    which are otherwise shared with other ports on the same host. */}
+                <iframe {...{ credentialless: 'true' }} src={s.url} title={`Preview of ${s.name}`} loading="lazy" referrerPolicy="no-referrer"
+                  sandbox="allow-scripts allow-same-origin" tabIndex={-1} />
+              </div>
+            )}
             {s.notes && <p className="notes">{s.notes}</p>}
             <div className="row">
               <button onClick={() => setDraft({ id: s.id, name: s.name, url: s.url, host: s.host, tags: s.tags, notes: s.notes })}>Edit</button>

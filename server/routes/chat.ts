@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { ChatEvent, RunClaude } from '../claude/agent.ts';
+import { parseChoice } from '../claude/models.ts';
 import { Conflict, Invalid, NotFound, type Store, type ToolUse } from '../db.ts';
 import { commandRunner, createApprovals, type CommandCard, type Execute } from '../remote.ts';
 
@@ -32,7 +33,7 @@ export function chatRoutes(store: Store, runClaude: RunClaude, execute?: Execute
 
   app.post('/:id/messages', async (c) => {
     const id = Number(c.req.param('id'));
-    const { text, pageId } = await c.req.json<any>();
+    const { text, pageId, model, effort } = await c.req.json<any>();
     const prompt = String(text ?? '').trim();
     if (!prompt) throw new Invalid('Message is empty');
     const conversation = await store.getConversation(id);
@@ -60,7 +61,7 @@ export function chatRoutes(store: Store, runClaude: RunClaude, execute?: Execute
         const run = conversation.server && execute
           ? commandRunner({ approvals, execute, signal: controller.signal, cards: commands, show: (command) => send({ type: 'command', command }) })
           : undefined;
-        const turn = { prompt: context + prompt, sessionId: conversation.session_id, signal: controller, run };
+        const turn = { prompt: context + prompt, sessionId: conversation.session_id, signal: controller, run, choice: parseChoice({ model, effort }) };
         for await (const event of runClaude(turn, (session) => store.setSession(id, session))) {
           if (event.type === 'text') answer += event.text;
           if (event.type === 'tool') tools.push(event.tool);

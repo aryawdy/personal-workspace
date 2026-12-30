@@ -9,7 +9,8 @@ import { claudeEnv, claudeOptions, claudeRunner, type RunClaude } from '../serve
 import { workspaceTools } from '../server/claude/tools.ts';
 import { loadConfig, type Config } from '../server/config.ts';
 import { Conflict, Invalid, openStore } from '../server/db.ts';
-import { probe } from '../server/health.ts';
+import { checkServices, containerList, probe } from '../server/health.ts';
+import { parseChoice } from '../server/claude/models.ts';
 import { commandRunner, createApprovals, type CommandCard } from '../server/remote.ts';
 import { emptyDatabase, emptyStore } from './database.ts';
 
@@ -231,4 +232,34 @@ test('PORT can be set, defaults to 3000 and must be valid', () => {
   assert.equal(load('8092'), 8092);
   assert.throws(() => load('abc'), /PORT/);
   assert.throws(() => load('70000'), /PORT/);
+});
+
+test('a service named like a container takes its status from Podman', async () => {
+  const store = await emptyStore();
+  await store.addService({ name: 'vaultwarden' });
+  await store.addService({ name: 'Monitor' });
+  await store.addService({ name: 'old', url: 'http://127.0.0.1:1' });
+  await store.addService({ name: 'manual' });
+  let command = '';
+  const list = containerList(async (text) => {
+    command = text;
+    return { exit: 0, output: 'vaultwarden|running|Up 3 days (healthy)\nmonitor|running|Up 1 day (unhealthy)\nold|exited|Exited (0) 2 months ago\n' };
+  });
+  await checkServices(store, list);
+  const status = Object.fromEntries((await store.listServices()).map((s) => [s.name, s.status]));
+  assert.deepEqual(status, { vaultwarden: 'up', Monitor: 'down', old: 'down', manual: 'unknown' });
+  assert.match((await store.listServices()).find((s) => s.name === 'old')!.detail, /Exited.*ECONNREFUSED/);
+  assert.match(command, /^sudo -n podman ps -a /);
+
+  // Without Podman's answer the dots must not stay green.
+  await checkServices(store, containerList(async () => ({ exit: 1, output: 'sudo: a password is required' })));
+  assert.equal((await store.listServices()).find((s) => s.name === 'vaultwarden')!.status, 'unknown');
+});
+
+test('only known models and effort levels reach Claude', async () => {
+  assert.deepEqual(parseChoice({ model: 'opus', effort: 'max' }), { model: 'opus', effort: 'max' });
+  assert.deepEqual(parseChoice({ model: '--dangerous', effort: 9 }), { model: undefined, effort: undefined });
+  const options = claudeOptions({ ...config, model: 'sonnet' }, await emptyStore(), undefined, { model: 'haiku', effort: 'low' });
+  assert.deepEqual([options.model, options.effort], ['haiku', 'low']);
+  assert.equal(claudeOptions({ ...config, model: 'sonnet' }, await emptyStore()).model, 'sonnet');
 });

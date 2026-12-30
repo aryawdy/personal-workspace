@@ -4,6 +4,7 @@ import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.ts';
 import type { Store, ToolUse } from '../db.ts';
 import type { CommandCard, RunCommand } from '../remote.ts';
+import type { Choice } from './models.ts';
 import { workspaceServer } from './tools.ts';
 
 // Only these reach the Claude process. Anything that could switch billing to paid API
@@ -36,7 +37,7 @@ const SERVER_PROMPT = [
 const NORMAL_PROMPT = 'This is a normal chat, so you cannot run commands on their server. The website also has a server mode where you can, each command after their approval: '
   + 'they choose New chat and tick "Server mode" before the first message. If the box says it is not set up, the text under it explains how.';
 
-export function claudeOptions(config: Config, store: Store, run?: RunCommand): Options {
+export function claudeOptions(config: Config, store: Store, run?: RunCommand, choice: Choice = {}): Options {
   // A session that can run commands never reads the web.
   const builtIn = config.webAccess && !run ? ['WebSearch', 'WebFetch'] : [];
   const cwd = join(config.dataDir, 'claude-cwd');
@@ -44,7 +45,8 @@ export function claudeOptions(config: Config, store: Store, run?: RunCommand): O
   return {
     cwd,
     env: claudeEnv(config),
-    ...(config.model && { model: config.model }),
+    ...((choice.model ?? config.model) && { model: choice.model ?? config.model }),
+    ...(choice.effort && { effort: choice.effort }),
     systemPrompt: [
       "You are the assistant inside the user's private workspace website, which holds notes on their homelab, projects, game designs and other things, plus kanban boards and a catalog of homelab services.",
       'Use the workspace tools to look things up before answering questions about their content, and to make the changes they ask for. Say briefly what you changed.',
@@ -71,7 +73,7 @@ export type ChatEvent =
   | { type: 'error'; text: string }
   | { type: 'done' };
 
-export type Turn = { prompt: string; sessionId: string | null; signal: AbortController; run?: RunCommand };
+export type Turn = { prompt: string; sessionId: string | null; signal: AbortController; run?: RunCommand; choice?: Choice };
 export type RunClaude = (turn: Turn, onSession: (id: string) => Promise<void>) => AsyncIterable<ChatEvent>;
 
 export function toolUse(name: string, input: unknown): ToolUse {
@@ -93,14 +95,14 @@ const ERRORS: Record<string, string> = {
 };
 
 export function claudeRunner(config: Config, store: Store): RunClaude {
-  return async function* ({ prompt, sessionId, signal, run }, onSession) {
+  return async function* ({ prompt, sessionId, signal, run, choice }, onSession) {
     if (!config.oauthToken) {
       yield { type: 'error', text: 'Chat is not set up. Run `claude setup-token`, put the token in .env as CLAUDE_CODE_OAUTH_TOKEN and restart.' };
       return;
     }
     const messages = query({
       prompt,
-      options: { ...claudeOptions(config, store, run), abortController: signal, ...(sessionId && { resume: sessionId }) },
+      options: { ...claudeOptions(config, store, run, choice), abortController: signal, ...(sessionId && { resume: sessionId }) },
     });
     let failed = false;
     let hasText = false;
