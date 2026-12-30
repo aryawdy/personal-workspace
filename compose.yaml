@@ -1,0 +1,23 @@
+# The deploy branch holds a copy of this file with the exact image version. Portainer uses that one.
+services:
+  workspace:
+    image: ghcr.io/aryawdy/personal-workspace:98caf721b92c0ed7b0a9a2c1b09ad2fccd6dd6c6
+    restart: always
+    environment:
+      WORKSPACE_PASSWORD: ${WORKSPACE_PASSWORD:?set WORKSPACE_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      CLAUDE_WEB_ACCESS: ${CLAUDE_WEB_ACCESS:-on}
+      COOKIE_SECURE: ${COOKIE_SECURE:-off}
+      # Server mode: leave empty to keep it off.
+      SSH_HOST: ${SSH_HOST:-}
+      SSH_USER: ${SSH_USER:-}
+      SSH_PORT: ${SSH_PORT:-22}
+    ports:
+      - '${PORT:-3000}:3000'
+    volumes:
+      - workspace-data:/data
+
+volumes:
+  workspace-data:
