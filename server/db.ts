@@ -13,7 +13,7 @@ export type Card = { id: number; column_id: number; title: string; body: string;
 export type Column = { id: number; board_id: number; name: string; position: number; cards: Card[] };
 export type Service = {
   id: number; name: string; url: string; host: string; tags: string; notes: string;
-  status: 'up' | 'down' | 'unknown'; latency_ms: number | null; checked_at: string | null; detail: string;
+  status: 'up' | 'warn' | 'down' | 'unknown'; latency_ms: number | null; checked_at: string | null; detail: string;
 };
 export type ServiceInput = { name: string; url?: string; host?: string; tags?: string; notes?: string };
 export type ToolUse = { name: string; summary: string };

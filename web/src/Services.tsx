@@ -64,13 +64,16 @@ export function Services({ refresh }: { refresh: number }) {
         </form>
       )}
       {services?.length === 0 && !draft && <p className="muted">No services yet</p>}
+      {previews === 'on' && (
+        <p className="muted">A preview stays blank if this browser cannot open the service's URL, or the site blocks embedding.</p>
+      )}
       <ul className="services">
         {shown?.map((s) => (
           <li key={s.id} className="panel">
             <div className="row">
               <span className={`dot ${s.status}`} role="img" aria-label={s.status} title={s.status} />
               <strong>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.name}</a> : s.name}</strong>
-              <span className="muted push">{s.status === 'down' ? 'down' : s.latency_ms !== null ? `${s.latency_ms} ms` : s.status === 'up' ? 'running' : ''}</span>
+              <span className="muted push">{s.status === 'down' ? 'down' : s.status === 'warn' ? 'unhealthy' : s.latency_ms !== null ? `${s.latency_ms} ms` : s.status === 'up' ? 'running' : ''}</span>
             </div>
             {(s.host || s.tags) && <p className="muted">{[s.host, s.tags].filter(Boolean).join(' · ')}</p>}
             {s.detail && <p className="muted">{s.detail}</p>}

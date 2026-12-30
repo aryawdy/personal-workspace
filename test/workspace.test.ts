@@ -247,7 +247,7 @@ test('a service named like a container takes its status from Podman', async () =
   });
   await checkServices(store, list);
   const status = Object.fromEntries((await store.listServices()).map((s) => [s.name, s.status]));
-  assert.deepEqual(status, { vaultwarden: 'up', Monitor: 'down', old: 'down', manual: 'unknown' });
+  assert.deepEqual(status, { vaultwarden: 'up', Monitor: 'warn', old: 'down', manual: 'unknown' });
   assert.match((await store.listServices()).find((s) => s.name === 'old')!.detail, /Exited.*ECONNREFUSED/);
   assert.match(command, /^sudo -n podman ps -a /);
 
@@ -257,9 +257,9 @@ test('a service named like a container takes its status from Podman', async () =
 });
 
 test('only known models and effort levels reach Claude', async () => {
-  assert.deepEqual(parseChoice({ model: 'opus', effort: 'max' }), { model: 'opus', effort: 'max' });
+  assert.deepEqual(parseChoice({ model: 'claude-opus-5-6', effort: 'max' }), { model: 'claude-opus-5-6', effort: 'max' });
   assert.deepEqual(parseChoice({ model: '--dangerous', effort: 9 }), { model: undefined, effort: undefined });
-  const options = claudeOptions({ ...config, model: 'sonnet' }, await emptyStore(), undefined, { model: 'haiku', effort: 'low' });
-  assert.deepEqual([options.model, options.effort], ['haiku', 'low']);
+  const options = claudeOptions({ ...config, model: 'sonnet' }, await emptyStore(), undefined, { model: 'claude-haiku-5-5', effort: 'low' });
+  assert.deepEqual([options.model, options.effort], ['claude-haiku-5-5', 'low']);
   assert.equal(claudeOptions({ ...config, model: 'sonnet' }, await emptyStore()).model, 'sonnet');
 });

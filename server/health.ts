@@ -4,7 +4,7 @@ import type { Store } from './db.ts';
 import type { Execute } from './remote.ts';
 
 export type Probe = { status: 'up' | 'down'; latency: number | null; reason: string };
-export type Container = { up: boolean; text: string };
+export type Container = { status: 'up' | 'warn' | 'down'; text: string };
 export type ListContainers = () => Promise<Map<string, Container>>;
 
 /** Any answer below 500 counts as up: login pages and redirects mean the service is running. */
@@ -43,7 +43,8 @@ export function parseContainers(output: string): Map<string, Container> {
     if (!name || !state || rest.length === 0) continue;
     const status = rest.join('|');
     containers.set(name.toLowerCase(), {
-      up: state === 'running' && !status.includes('(unhealthy)'),
+      // Unhealthy means it runs but its health check fails, which is not the same as down.
+      status: state !== 'running' ? 'down' : status.includes('(unhealthy)') ? 'warn' : 'up',
       text: status || state,
     });
   }
@@ -67,10 +68,10 @@ export async function checkServices(store: Store, list?: ListContainers): Promis
   await Promise.all((await store.listServices()).map(async (service) => {
     const container = containers.get(service.name.trim().toLowerCase());
     const page = service.url ? await probe(service.url) : undefined;
-    let status: 'up' | 'down' | 'unknown' = page?.status ?? 'unknown';
+    let status: 'up' | 'warn' | 'down' | 'unknown' = page?.status ?? 'unknown';
     let detail = page?.reason ? `URL check: ${page.reason}` : '';
     if (container) {
-      status = container.up ? 'up' : 'down';
+      status = container.status;
       detail = [container.text, page?.reason && `URL not reachable from the website (${page.reason})`].filter(Boolean).join(' · ');
     }
     await store.setServiceStatus(service.id, service.url, status, page?.latency ?? null, detail);

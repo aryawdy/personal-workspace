@@ -94,6 +94,7 @@ nav form { margin-top: 0.4rem; }
 .notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--line); }
 .dot.up { background: light-dark(#2a9d55, #4ccf7d); }
+.dot.warn { background: light-dark(#b7791f, #e5ab47); }
 .dot.down { background: var(--danger); }
 form.panel { max-width: 32rem; margin-bottom: 1rem; }
 

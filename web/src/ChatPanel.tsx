@@ -16,7 +16,7 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
   const [usePage, setUsePage] = useState(true);
   const [server, setServer] = useState<ServerInfo>();
   const [serverChat, setServerChat] = useState(false);
-  const [model, setModel] = useStored('chat-model');
+  const [model, setModel] = useStored('chat-model-id');
   const [effort, setEffort] = useStored('chat-effort');
   const [running, setRunning] = useState(false);
   const stop = useRef<AbortController>(null);
@@ -123,7 +123,7 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
         <div className="row">
           <select aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">Default model</option>
-            {MODELS.map((m) => <option key={m} value={m}>{m[0]!.toUpperCase() + m.slice(1)}</option>)}
+            {MODELS.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
           <select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
             <option value="">Default effort</option>
