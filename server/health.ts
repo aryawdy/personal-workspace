@@ -26,8 +26,8 @@ export function probe(url: string, timeoutMs = 5000): Promise<Probe> {
 }
 
 export async function checkServices(store: Store): Promise<void> {
-  await Promise.all(store.listServices().filter((s) => s.url).map(async (service) => {
+  await Promise.all((await store.listServices()).filter((s) => s.url).map(async (service) => {
     const result = await probe(service.url);
-    store.setServiceStatus(service.id, service.url, result.status, result.latency);
+    await store.setServiceStatus(service.id, service.url, result.status, result.latency);
   }));
 }

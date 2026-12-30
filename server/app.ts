@@ -5,15 +5,16 @@ import { secureHeaders } from 'hono/secure-headers';
 import { COOKIE, SESSION_SECONDS, type Auth } from './auth.ts';
 import type { RunClaude } from './claude/agent.ts';
 import type { Config } from './config.ts';
+import type { Execute } from './remote.ts';
 import { Conflict, Invalid, NotFound, type Store } from './db.ts';
 import { chatRoutes } from './routes/chat.ts';
 import { boardRoutes } from './routes/boards.ts';
 import { pageRoutes } from './routes/pages.ts';
 import { serviceRoutes } from './routes/services.ts';
 
-export type Deps = { store: Store; auth: Auth; config: Config; runClaude: RunClaude };
+export type Deps = { store: Store; auth: Auth; config: Config; runClaude: RunClaude; serverMode?: { execute: Execute; target: string; publicKey: string } };
 
-export function createApp({ store, auth, config, runClaude }: Deps) {
+export function createApp({ store, auth, config, runClaude, serverMode }: Deps) {
   const app = new Hono();
 
   app.use(secureHeaders({
@@ -30,6 +31,8 @@ export function createApp({ store, auth, config, runClaude }: Deps) {
     if (error instanceof NotFound) return c.json({ error: error.message }, 404);
     if (error instanceof Conflict) return c.json({ error: error.message }, 409);
     if (error instanceof Invalid || error instanceof SyntaxError) return c.json({ error: error.message }, 400);
+    // PostgreSQL's codes for an id that is not a valid number.
+    if (['22P02', '22003'].includes((error as { code?: string }).code ?? '')) return c.json({ error: 'Invalid value' }, 400);
     console.error(error);
     return c.json({ error: 'Something went wrong' }, 500);
   });
@@ -58,12 +61,15 @@ export function createApp({ store, auth, config, runClaude }: Deps) {
     deleteCookie(c, COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
-  app.get('/api/me', (c) => c.json({ chatReady: Boolean(config.oauthToken) }));
+  app.get('/api/me', (c) => c.json({
+    chatReady: Boolean(config.oauthToken),
+    server: serverMode ? { target: serverMode.target, publicKey: serverMode.publicKey } : null,
+  }));
 
   app.route('/api/pages', pageRoutes(store));
   app.route('/api/boards', boardRoutes(store));
   app.route('/api/services', serviceRoutes(store));
-  app.route('/api/chat', chatRoutes(store, runClaude));
+  app.route('/api/chat', chatRoutes(store, runClaude, serverMode?.execute));
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   return app;

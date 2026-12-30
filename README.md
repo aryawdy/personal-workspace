@@ -12,10 +12,37 @@ Needs Node 24 or newer.
    npx @anthropic-ai/claude-code setup-token
    ```
 
-2. Copy `.env.example` to `.env`, then set `WORKSPACE_PASSWORD` and `CLAUDE_CODE_OAUTH_TOKEN`.
+2. Copy `.env.example` to `.env`, then set `WORKSPACE_PASSWORD`, `CLAUDE_CODE_OAUTH_TOKEN`, `PGHOST` and `PGPASSWORD` (see PostgreSQL below).
 3. `npm install`, `npm run build`, `npm start`, then open http://localhost:3000.
 
 For development, run `npm run dev` and `npm run dev:web` in two terminals and open the Vite address.
+
+## PostgreSQL
+
+The website keeps its data in a PostgreSQL database of its own and creates the tables itself. On the PostgreSQL server:
+
+1. Create a user and a database. The first command asks for a password for the new user:
+
+   ```
+   sudo -u postgres createuser --pwprompt workspace
+   sudo -u postgres createdb --owner=workspace workspace
+   ```
+
+2. Allow the machine that runs the website to connect. Find the two files:
+
+   ```
+   sudo -u postgres psql -c 'SHOW config_file' -c 'SHOW hba_file'
+   ```
+
+   In `postgresql.conf`, make sure `listen_addresses` includes the server's LAN address (or is `'*'`). In `pg_hba.conf`, add this line with the website machine's address:
+
+   ```
+   host  workspace  workspace  <website-machine-ip>/32  scram-sha-256
+   ```
+
+3. Restart PostgreSQL: `sudo systemctl restart postgresql`
+
+Then set `PGHOST` and `PGPASSWORD`. If the database is unreachable at startup, the website keeps trying and says why in its log.
 
 ## Homelab (Podman and Portainer)
 
@@ -36,6 +63,7 @@ For development, run `npm run dev` and `npm run dev:web` in two terminals and op
 3. In Portainer: **Stacks > Add stack > Web editor**, paste `compose.yaml`, then add these under **Environment variables**:
 
    - `WORKSPACE_PASSWORD`
+   - `PGHOST` and `PGPASSWORD`
    - `CLAUDE_CODE_OAUTH_TOKEN`
    - `PORT` (only if 3000 is taken)
 
@@ -72,13 +100,50 @@ Status checks run from inside the container, so `localhost` in a service URL mea
 
 ## What Claude can do
 
-Read, create and edit pages, boards and service entries, and search and read the web. No shell, no file access, no deleting. Page edits are kept in History; card and service edits are not.
+In a normal chat: read, create and edit pages, boards and service entries, and search and read the web. No shell, no file access, no deleting. Server mode (below) is separate. Page edits are kept in History; card and service edits are not.
 
 A web page Claude reads could try to trick it into changing or leaking your content. Set `CLAUDE_WEB_ACCESS=off` to remove web access.
 
+## Server mode
+
+Lets a chat run commands on your homelab server. Claude gets no shell inside the container: it can only ask to run a command over SSH, and nothing runs until you press **Approve**. These chats have no web access.
+
+A command you approve can delete data for good, and anyone with your website password can approve commands. Use it over Tailscale only, with a long password and backups.
+
+1. On the server, create a user with no `sudo`:
+
+   ```
+   sudo useradd -m -s /bin/bash claude
+   ```
+
+2. Set `SSH_HOST=host.containers.internal` and `SSH_USER=claude` in the Portainer stack and redeploy.
+3. In the website, open the chat, tick **Server mode** and open **Commands run on …** to see the public key. On the server, add it:
+
+   ```
+   sudo install -d -m 700 -o claude -g claude /home/claude/.ssh
+   echo '<public key>' | sudo tee -a /home/claude/.ssh/authorized_keys
+   sudo chown claude:claude /home/claude/.ssh/authorized_keys
+   ```
+
+The user cannot see rootful Podman containers. To let it list them without being able to change them, run `sudo visudo -f /etc/sudoers.d/claude` and add (check the path with `command -v podman`):
+
+```
+claude ALL=(root) NOPASSWD: /usr/bin/podman ps *
+```
+
+To bring your projects into the workspace, start a Server mode chat and ask: "List the projects and containers on my server and add each to the homelab services, with a page for each project."
+
+Commands are kept in the chat history and in the container log. A command is stopped after 2 minutes, and a request left unanswered for 10 minutes is dropped.
+
 ## Backup
 
-All data is in `data/` (on the server: the volume ending in `workspace-data`, see **Volumes** in Portainer). Stop the server before copying it.
+Pages, boards, services and chats are in PostgreSQL. On the PostgreSQL server:
+
+```
+sudo -u postgres pg_dump -Fc workspace > workspace.dump
+```
+
+The `workspace-data` volume (`data/` when run without a container) holds Claude's session files and the SSH key for Server mode. Without it, Claude forgets the context of old chats and you add a new key to the server.
 
 ## Tests
 
@@ -86,3 +151,5 @@ All data is in `data/` (on the server: the volume ending in `workspace-data`, se
 npm test
 npm run typecheck
 ```
+
+Tests use an embedded PostgreSQL. To run them on a real server, set `TEST_DATABASE_URL`; they work in temporary schemas and remove them afterwards.

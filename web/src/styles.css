@@ -115,3 +115,11 @@ form.panel { max-width: 32rem; margin-bottom: 1rem; }
   .app[data-panel='chat'] .assistant { grid-area: main; }
   main { padding: 0.8rem; }
 }
+
+.command { margin-top: 0.5rem; }
+.command pre, .server-mode pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 0.82rem/1.4 ui-monospace, Consolas, monospace; }
+.command .output { max-height: 14rem; overflow: auto; }
+.server-mode { font-size: 0.85rem; }
+
+/* Keep long replies from being squeezed and overlapping the next message. */
+.messages > * { flex-shrink: 0; }

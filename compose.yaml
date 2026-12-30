@@ -6,10 +6,19 @@ services:
     restart: always
     environment:
       WORKSPACE_PASSWORD: ${WORKSPACE_PASSWORD:?set WORKSPACE_PASSWORD}
+      PGHOST: ${PGHOST:?set PGHOST to your PostgreSQL address}
+      PGPORT: ${PGPORT:-5432}
+      PGDATABASE: ${PGDATABASE:-workspace}
+      PGUSER: ${PGUSER:-workspace}
+      PGPASSWORD: ${PGPASSWORD:?set PGPASSWORD}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       CLAUDE_MODEL: ${CLAUDE_MODEL:-}
       CLAUDE_WEB_ACCESS: ${CLAUDE_WEB_ACCESS:-on}
       COOKIE_SECURE: ${COOKIE_SECURE:-off}
+      # Server mode: leave empty to keep it off.
+      SSH_HOST: ${SSH_HOST:-}
+      SSH_USER: ${SSH_USER:-}
+      SSH_PORT: ${SSH_PORT:-22}
     ports:
       - '${PORT:-3000}:3000'
     volumes:

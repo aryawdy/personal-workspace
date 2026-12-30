@@ -1,14 +1,15 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { SECTIONS, type Store } from '../db.ts';
+import type { RunCommand } from '../remote.ts';
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
-function reply(work: () => unknown): Promise<Result> {
+async function reply(work: () => Promise<unknown>): Promise<Result> {
   try {
-    return Promise.resolve({ content: [{ type: 'text', text: JSON.stringify(work()) }] });
+    return { content: [{ type: 'text', text: JSON.stringify(await work()) }] };
   } catch (error) {
-    return Promise.resolve({ content: [{ type: 'text', text: (error as Error).message }], isError: true });
+    return { content: [{ type: 'text', text: (error as Error).message }], isError: true };
   }
 }
 
@@ -31,14 +32,14 @@ export function workspaceTools(store: Store) {
       ({ page_id }) => reply(() => store.getPage(page_id))),
     tool('create_page', 'Create a Markdown page.',
       { title: z.string(), section, content: z.string(), parent_id: id.optional() },
-      (input) => reply(() => {
-        const { content: _content, ...page } = store.createPage(input);
+      (input) => reply(async () => {
+        const { content: _content, ...page } = await store.createPage(input);
         return page;
       })),
     tool('update_page', 'Change a page. `content` replaces the whole body, so read the page first. The previous version is kept.',
       { page_id: id, title: z.string().optional(), content: z.string().optional() },
-      ({ page_id, ...change }) => reply(() => {
-        const { content: _content, ...page } = store.updatePage(page_id, change, 'claude');
+      ({ page_id, ...change }) => reply(async () => {
+        const { content: _content, ...page } = await store.updatePage(page_id, change, 'claude');
         return page;
       })),
     tool('list_boards', 'List kanban boards.', {}, () => reply(store.listBoards)),
@@ -59,6 +60,15 @@ export function workspaceTools(store: Store) {
   ];
 }
 
-export function workspaceServer(store: Store) {
-  return createSdkMcpServer({ name: 'workspace', version: '1.0.0', tools: workspaceTools(store) });
+export function serverTool(run: RunCommand) {
+  return tool('run_on_server',
+    "Run one shell command on the user's homelab server over SSH. The user reads it and must approve it first. Each call is a fresh shell without a terminal.",
+    { command: z.string().min(1), reason: z.string().describe('One short sentence telling the user what this does') },
+    async ({ command, reason }) => ({ content: [{ type: 'text', text: await run(command, reason) }] }));
+}
+
+export function workspaceServer(store: Store, run?: RunCommand) {
+  const tools = run ? [...workspaceTools(store), serverTool(run)] : workspaceTools(store);
+  // Long enough for the user to decide on an approval.
+  return createSdkMcpServer({ name: 'workspace', version: '1.0.0', tools, timeout: 15 * 60 * 1000 });
 }

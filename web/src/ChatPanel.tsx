@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Conversation, Message, ToolUse } from '../../server/db.ts';
+import type { CommandCard } from '../../server/remote.ts';
 import { api, streamChat } from './api.ts';
 import { attempt, Markdown } from './ui.tsx';
 
-type Shown = { role: 'user' | 'assistant'; content: string; tools: ToolUse[] };
+type Shown = { role: 'user' | 'assistant'; content: string; tools: ToolUse[]; commands: CommandCard[] };
+type ServerInfo = { target: string; publicKey: string } | null;
 
 export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChanged: () => void }) {
   const [chats, setChats] = useState<Conversation[]>([]);
@@ -11,6 +13,8 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
   const [messages, setMessages] = useState<Shown[]>([]);
   const [input, setInput] = useState('');
   const [usePage, setUsePage] = useState(true);
+  const [server, setServer] = useState<ServerInfo>(null);
+  const [serverChat, setServerChat] = useState(false);
   const [running, setRunning] = useState(false);
   const stop = useRef<AbortController>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -18,6 +22,7 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
   const loadChats = () => attempt(api<Conversation[]>('GET', '/chat').then(setChats));
   useEffect(() => {
     void loadChats();
+    void attempt(api<{ server: ServerInfo }>('GET', '/me').then((me) => setServer(me.server)));
   }, []);
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'nearest' });
@@ -26,6 +31,7 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
   async function open(id: number | null) {
     setChatId(id);
     setMessages([]);
+    setServerChat(Boolean(chats.find((c) => c.id === id)?.server));
     if (id) await attempt(api<Message[]>('GET', `/chat/${id}`).then(setMessages));
   }
 
@@ -44,15 +50,20 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
     setInput('');
     const controller = new AbortController();
     stop.current = controller;
-    const reply: Shown = { role: 'assistant', content: '', tools: [] };
+    const reply: Shown = { role: 'assistant', content: '', tools: [], commands: [] };
     try {
-      const id = chatId ?? (await api<Conversation>('POST', '/chat', { title: text })).id;
+      const id = chatId ?? (await api<Conversation>('POST', '/chat', { title: text, server: serverChat })).id;
       setChatId(id);
-      setMessages((list) => [...list, { role: 'user', content: text, tools: [] }, reply]);
-      const show = () => setMessages((list) => [...list.slice(0, -1), { ...reply, tools: [...reply.tools] }]);
+      setMessages((list) => [...list, { role: 'user', content: text, tools: [], commands: [] }, reply]);
+      const show = () => setMessages((list) => [...list.slice(0, -1), { ...reply, tools: [...reply.tools], commands: [...reply.commands] }]);
       await streamChat(`/chat/${id}/messages`, { text, pageId: usePage ? pageId : null }, controller.signal, (e) => {
         if (e.type === 'text') reply.content += e.text;
         if (e.type === 'tool') reply.tools.push(e.tool);
+        if (e.type === 'command') {
+          const at = reply.commands.findIndex((c) => c.id === e.command.id);
+          if (at < 0) reply.commands.push(e.command);
+          else reply.commands[at] = e.command;
+        }
         if (e.type === 'error' || e.type === 'notice') reply.content += `${reply.content ? '\n\n' : ''}> ${e.text}`;
         if (e.type === 'tool' || e.type === 'done') onChanged();
         show();
@@ -78,6 +89,19 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
         </select>
         {chatId && !running && <button className="danger" onClick={remove}>Delete</button>}
       </div>
+      {server && (chatId === null ? (
+        <label className="row">
+          <input type="checkbox" checked={serverChat} onChange={(e) => setServerChat(e.target.checked)} />
+          Server mode
+        </label>
+      ) : null)}
+      {server && serverChat && (
+        <details className="server-mode">
+          <summary>Commands run on {server.target}</summary>
+          <p>Add this line to <code>~/.ssh/authorized_keys</code> for that user:</p>
+          <pre>{server.publicKey}</pre>
+        </details>
+      )}
       <div className="messages" aria-live="polite">
         {messages.map((m, i) => (
           <article key={i} className={m.role}>
@@ -85,7 +109,8 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
               <ul className="tools">{m.tools.map((t, n) => <li key={n}>{t.name}{t.summary && `: ${t.summary}`}</li>)}</ul>
             )}
             {m.role === 'user' ? <p>{m.content}</p> : <Markdown text={m.content} />}
-            {running && i === messages.length - 1 && !m.content && <p className="muted">Working…</p>}
+            {m.commands.map((c) => <Command key={c.id} card={c} live={running && i === messages.length - 1} />)}
+            {running && i === messages.length - 1 && !m.content && m.commands.length === 0 && <p className="muted">Working…</p>}
           </article>
         ))}
         <div ref={end} />
@@ -109,6 +134,31 @@ export function ChatPanel({ pageId, onChanged }: { pageId: number | null; onChan
           ? <button type="button" onClick={() => stop.current?.abort()}>Stop</button>
           : <button className="primary">Send</button>}
       </form>
+    </div>
+  );
+}
+
+const STATES = { waiting: 'Waiting for you', running: 'Running…', done: 'Done', denied: 'Not run' };
+
+function Command({ card, live }: { card: CommandCard; live: boolean }) {
+  const [sent, setSent] = useState(false);
+  function decide(approve: boolean) {
+    setSent(true);
+    void attempt(api('POST', `/chat/approvals/${card.id}`, { approve }));
+  }
+  return (
+    <div className="command panel stack">
+      {card.reason && <p>{card.reason}</p>}
+      <pre>{card.command}</pre>
+      {card.status === 'waiting' && live ? (
+        <div className="row">
+          <button type="button" className="primary" disabled={sent} onClick={() => decide(true)}>Approve</button>
+          <button type="button" disabled={sent} onClick={() => decide(false)}>Deny</button>
+        </div>
+      ) : (
+        <p className="muted">{STATES[card.status]}{card.exit !== null && `, exit ${card.exit}`}</p>
+      )}
+      {card.output && <details><summary>Output</summary><pre className="output">{card.output}</pre></details>}
     </div>
   );
 }

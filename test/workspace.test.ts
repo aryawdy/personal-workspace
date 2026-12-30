@@ -10,59 +10,61 @@ import { workspaceTools } from '../server/claude/tools.ts';
 import type { Config } from '../server/config.ts';
 import { Conflict, Invalid, openStore } from '../server/db.ts';
 import { probe } from '../server/health.ts';
+import { commandRunner, createApprovals, type CommandCard } from '../server/remote.ts';
+import { emptyDatabase, emptyStore } from './database.ts';
 
 const config: Config = {
   password: 'test-password', port: 0, host: '127.0.0.1', dataDir: join(tmpdir(), 'workspace-test'),
-  oauthToken: 'test-token', model: '', webAccess: true, cookieSecure: false,
+  oauthToken: 'test-token', model: '', webAccess: true, cookieSecure: false, sshHost: 'server', sshUser: 'claude', sshPort: 22,
+  db: { host: 'db', port: 5432, database: 'workspace', user: 'workspace', password: 'x' },
 };
-const memory = () => openStore(':memory:');
 
-test('editing a page keeps the old version and restore brings it back', () => {
-  const store = memory();
-  const page = store.createPage({ title: 'Design', section: 'game-design', content: 'v1' });
-  store.updatePage(page.id, { content: 'v2' }, 'claude');
-  const [revision] = store.listRevisions(page.id);
+test('editing a page keeps the old version and restore brings it back', async () => {
+  const store = await emptyStore();
+  const page = await store.createPage({ title: 'Design', section: 'game-design', content: 'v1' });
+  await store.updatePage(page.id, { content: 'v2' }, 'claude');
+  const [revision] = await store.listRevisions(page.id);
   assert.equal(revision?.content, 'v1');
   assert.equal(revision?.replaced_by, 'claude');
-  assert.equal(store.restoreRevision(page.id, revision!.id).content, 'v1');
+  assert.equal((await store.restoreRevision(page.id, revision!.id)).content, 'v1');
 });
 
-test('a stale save is rejected', () => {
-  const store = memory();
-  const page = store.createPage({ title: 'A', section: 'other' });
-  store.updatePage(page.id, { content: 'from claude' }, 'claude');
-  assert.throws(() => store.updatePage(page.id, { content: 'mine', version: page.version }, 'you'), Conflict);
+test('a stale save is rejected', async () => {
+  const store = await emptyStore();
+  const page = await store.createPage({ title: 'A', section: 'other' });
+  await store.updatePage(page.id, { content: 'from claude' }, 'claude');
+  await assert.rejects(store.updatePage(page.id, { content: 'mine', version: page.version }, 'you'), Conflict);
 });
 
-test('deleting a parent keeps the child pages', () => {
-  const store = memory();
-  const parent = store.createPage({ title: 'Parent', section: 'projects' });
-  const child = store.createPage({ title: 'Child', section: 'other', parent_id: parent.id });
+test('deleting a parent keeps the child pages', async () => {
+  const store = await emptyStore();
+  const parent = await store.createPage({ title: 'Parent', section: 'projects' });
+  const child = await store.createPage({ title: 'Child', section: 'other', parent_id: parent.id });
   assert.equal(child.section, 'projects');
-  store.deletePage(parent.id);
-  assert.equal(store.getPage(child.id).parent_id, null);
+  await store.deletePage(parent.id);
+  assert.equal((await store.getPage(child.id)).parent_id, null);
 });
 
-test('search treats wildcards literally', () => {
-  const store = memory();
-  store.createPage({ title: 'Proxmox', section: 'homelab', content: '100% uptime' });
-  assert.equal(store.searchPages('100%').length, 1);
-  assert.equal(store.searchPages('%x%').length, 0);
+test('search treats wildcards literally', async () => {
+  const store = await emptyStore();
+  await store.createPage({ title: 'Proxmox', section: 'homelab', content: '100% uptime' });
+  assert.equal((await store.searchPages('100%')).length, 1);
+  assert.equal((await store.searchPages('%x%')).length, 0);
 });
 
-test('cards move and reorder', () => {
-  const store = memory();
-  const [todo, doing] = store.createBoard('Game').columns;
-  const a = store.addCard(todo!.id, 'a');
-  store.addCard(doing!.id, 'b');
-  store.updateCard(a.id, { column_id: doing!.id, position: 0 });
-  const board = store.getBoard(todo!.board_id);
+test('cards move and reorder', async () => {
+  const store = await emptyStore();
+  const [todo, doing] = (await store.createBoard('Game')).columns;
+  const a = await store.addCard(todo!.id, 'a');
+  await store.addCard(doing!.id, 'b');
+  await store.updateCard(a.id, { column_id: doing!.id, position: 0 });
+  const board = await store.getBoard(todo!.board_id);
   assert.deepEqual(board.columns[0]?.cards, []);
   assert.deepEqual(board.columns[1]?.cards.map((c) => c.title), ['a', 'b']);
 });
 
-test('service URLs must be http or https', () => {
-  assert.throws(() => memory().addService({ name: 'x', url: 'file:///etc/passwd' }), Invalid);
+test('service URLs must be http or https', async () => {
+  await assert.rejects((await emptyStore()).addService({ name: 'x', url: 'file:///etc/passwd' }), Invalid);
 });
 
 test('status check: below 500 is up, 500 and closed ports are down', async () => {
@@ -76,7 +78,7 @@ test('status check: below 500 is up, 500 and closed ports are down', async () =>
   assert.equal((await probe(base)).status, 'down');
 });
 
-test('Claude never receives paid API credentials or the site password', () => {
+test('Claude never receives paid API credentials or the site password', async () => {
   const env = claudeEnv(config, {
     Path: '/bin', ANTHROPIC_API_KEY: 'x', ANTHROPIC_AUTH_TOKEN: 'x', ANTHROPIC_BASE_URL: 'x',
     CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', WORKSPACE_PASSWORD: 'x',
@@ -84,26 +86,26 @@ test('Claude never receives paid API credentials or the site password', () => {
   assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'Path']);
 });
 
-test('Claude has no shell or file tools, and web access can be turned off', () => {
-  const options = claudeOptions(config, memory());
+test('Claude has no shell or file tools, and web access can be turned off', async () => {
+  const options = claudeOptions(config, await emptyStore());
   assert.deepEqual(options.tools, ['WebSearch', 'WebFetch']);
   assert.deepEqual(options.settingSources, []);
   assert.equal(options.strictMcpConfig, true);
-  assert.deepEqual(claudeOptions({ ...config, webAccess: false }, memory()).tools, []);
+  assert.deepEqual(claudeOptions({ ...config, webAccess: false }, await emptyStore()).tools, []);
 });
 
-test('no Claude tool can delete', () => {
-  assert.equal(workspaceTools(memory()).some((t) => /delete|remove/.test(t.name)), false);
+test('no Claude tool can delete', async () => {
+  assert.equal(workspaceTools(await emptyStore()).some((t) => /delete|remove/.test(t.name)), false);
 });
 
 test('chat explains how to set up when there is no token', async () => {
-  const run = claudeRunner({ ...config, oauthToken: '' }, memory());
+  const run = claudeRunner({ ...config, oauthToken: '' }, await emptyStore());
   const events = [];
-  for await (const e of run({ prompt: 'hi', sessionId: null, signal: new AbortController() }, () => {})) events.push(e);
+  for await (const e of run({ prompt: 'hi', sessionId: null, signal: new AbortController() }, async () => {})) events.push(e);
   assert.equal(events[0]?.type, 'error');
 });
 
-test('login locks after five wrong passwords and tokens expire', () => {
+test('login locks after five wrong passwords and tokens expire', async () => {
   let time = 0;
   const auth = createAuth('test-password', 's', () => time);
   for (let i = 0; i < 5; i++) assert.equal(auth.login('nope', 'a'), 'wrong');
@@ -119,9 +121,9 @@ test('login locks after five wrong passwords and tokens expire', () => {
 });
 
 test('API needs a session, and chat stores the streamed reply', async () => {
-  const store = memory();
+  const store = await emptyStore();
   const runClaude: RunClaude = async function* (_turn, onSession) {
-    onSession('session-1');
+    await onSession('session-1');
     yield { type: 'text', text: 'Hello' };
   };
   const app = createApp({ store, config, runClaude, auth: createAuth(config.password, 's') });
@@ -133,10 +135,83 @@ test('API needs a session, and chat stores the streamed reply', async () => {
   const login = await post('/api/login', { password: config.password });
   headers.cookie = login.headers.get('set-cookie')!.split(';')[0]!;
 
+  assert.equal((await app.request('/api/pages/abc', { headers })).status, 400);
+  assert.equal((await app.request('/api/pages/999', { headers })).status, 404);
+
   const chat = (await (await post('/api/chat', { title: 'hi' })).json()) as { id: number };
   const stream = await (await post(`/api/chat/${chat.id}/messages`, { text: 'hi' })).text();
   assert.match(stream, /"Hello"/);
   assert.match(stream, /"done"/);
-  assert.deepEqual(store.listMessages(chat.id).map((m) => m.content), ['hi', 'Hello']);
-  assert.equal(store.getConversation(chat.id).session_id, 'session-1');
+  assert.deepEqual((await store.listMessages(chat.id)).map((m) => m.content), ['hi', 'Hello']);
+  assert.equal((await store.getConversation(chat.id)).session_id, 'session-1');
+});
+
+test('a command runs only after approval', async () => {
+  const approvals = createApprovals();
+  const ran: string[] = [];
+  const cards: CommandCard[] = [];
+  const decisions = [false, true];
+  const run = commandRunner({
+    approvals, cards, signal: new AbortController().signal,
+    execute: async (command) => (ran.push(command), { exit: 0, output: 'ok' }),
+    show: async (card) => {
+      if (card.status === 'waiting') approvals.decide(card.id, decisions.shift()!);
+    },
+  });
+  assert.match(await run('rm -rf /srv/x', ''), /did not approve/);
+  assert.deepEqual(ran, []);
+  assert.match(await run('ls', ''), /ok/);
+  assert.deepEqual(ran, ['ls']);
+  assert.deepEqual(cards.map((c) => c.status), ['denied', 'done']);
+  assert.match(await run('ls\rrm -rf /', ''), /hidden characters/);
+  assert.equal(ran.length, 1);
+});
+
+test('stopping or waiting too long counts as denied', async () => {
+  const stop = new AbortController();
+  const waiting = createApprovals().wait('a', stop.signal);
+  stop.abort();
+  assert.equal(await waiting, false);
+  assert.equal(await createApprovals(5).wait('b', new AbortController().signal), false);
+});
+
+test('server mode has no web access and no built-in tools', async () => {
+  const options = claudeOptions(config, await emptyStore(), async () => '');
+  assert.deepEqual(options.tools, []);
+  assert.deepEqual(options.allowedTools, ['mcp__workspace__*']);
+});
+
+test('when two saves race, only one wins', async () => {
+  const store = await emptyStore();
+  const page = await store.createPage({ title: 'A', section: 'other' });
+  const saves = await Promise.allSettled(['x', 'y', 'z'].map((content) => store.updatePage(page.id, { content, version: page.version }, 'you')));
+  assert.equal(saves.filter((s) => s.status === 'fulfilled').length, 1);
+  assert.equal((await store.getPage(page.id)).version, 2);
+});
+
+test('data survives a restart, and command output with NUL bytes can be stored', async () => {
+  const database = await emptyDatabase();
+  const store = await openStore(database);
+  const chat = await store.createConversation('x', true);
+  const card: CommandCard = { id: '1', command: 'cat', reason: '', status: 'done', exit: 0, output: 'a\0b' };
+  await store.addMessage(chat.id, 'assistant', 'a\0b', [{ name: 'list pages', summary: '' }], [card]);
+  const cookie = await store.setting('cookie_secret', () => 'first');
+
+  const again = await openStore(database);
+  assert.equal(await again.setting('cookie_secret', () => 'second'), cookie);
+  assert.equal((await again.getConversation(chat.id)).server, true);
+  const [message] = await again.listMessages(chat.id);
+  assert.equal(message?.content, 'ab');
+  assert.deepEqual(message?.commands, [card]);
+  assert.match(message!.created_at, /^\d{4}-.*Z$/);
+});
+
+test('columns and cards are added at the end', async () => {
+  const store = await emptyStore();
+  const board = await store.createBoard('B');
+  await store.addColumn(board.id, 'Later');
+  const { columns } = await store.getBoard(board.id);
+  assert.deepEqual(columns.map((c) => c.name), ['To do', 'Doing', 'Done', 'Later']);
+  await store.addCard(columns[3]!.id, 'one');
+  assert.equal((await store.addCard(columns[3]!.id, 'two')).position, 1);
 });

@@ -1,19 +1,38 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp } from './app.ts';
 import { createAuth } from './auth.ts';
 import { claudeRunner } from './claude/agent.ts';
 import { loadConfig } from './config.ts';
-import { openStore } from './db.ts';
+import { openStore, type Store } from './db.ts';
 import { checkServices } from './health.ts';
+import { connectFromConfig } from './postgres.ts';
+import { ensureKey, sshExecute } from './remote.ts';
 
 const config = loadConfig();
-const store = openStore(join(config.dataDir, 'workspace.db'));
-const auth = createAuth(config.password, store.setting('cookie_secret', () => randomBytes(32).toString('hex')));
-const app = createApp({ store, auth, config, runClaude: claudeRunner(config, store) });
+const database = connectFromConfig(config);
+
+// After a reboot the database may start later than this container.
+async function waitForStore(): Promise<Store> {
+  for (;;) {
+    try {
+      return await openStore(database);
+    } catch (error) {
+      const { message, code } = error as Error & { code?: string };
+      console.error(`PostgreSQL at ${config.db.host}:${config.db.port} is not ready: ${message || code}. Trying again in 5 seconds.`);
+      await sleep(5000);
+    }
+  }
+}
+const store = await waitForStore();
+const auth = createAuth(config.password, await store.setting('cookie_secret', () => randomBytes(32).toString('hex')));
+const serverMode = config.sshHost && config.sshUser
+  ? { execute: sshExecute(config), target: `${config.sshUser}@${config.sshHost}`, publicKey: ensureKey(config) }
+  : undefined;
+const app = createApp({ store, auth, config, runClaude: claudeRunner(config, store), serverMode });
 
 if (existsSync('dist/index.html')) {
   app.use('*', serveStatic({ root: './dist' }));
@@ -26,6 +45,8 @@ async function check() {
   checking = true;
   try {
     await checkServices(store);
+  } catch (error) {
+    console.error(`Status check failed: ${(error as Error).message}`);
   } finally {
     checking = false;
   }
@@ -40,7 +61,6 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () => {
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
-    store.close();
-    process.exit(0);
+    void store.close().finally(() => process.exit(0));
   });
 }
