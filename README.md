@@ -134,7 +134,7 @@ To bring your projects into the workspace, start a Server mode chat and ask: "Li
 
 Once Server mode is set up, the website also lists containers every minute by itself, without approval (`sudo -n podman ps -a`, nothing else). A service named exactly like a container takes its dot from that, so it works without a URL: green is running, amber is running but failing its health check, red is stopped.
 
-**Show previews** on the Homelab page embeds each service's URL, loaded by your browser. Previews show the signed-out page in Chrome and Edge. Sites that forbid embedding stay blank, and an `https` workspace cannot show `http` services.
+**Show previews** on the Homelab page embeds each running service's page, loaded by your browser. If a container's URL is an IP address your browser cannot open, the address you opened the workspace with is tried instead. Previews show the signed-out page in Chrome and Edge. Sites that forbid embedding (Portainer, OpenWA) show a note instead, and an `https` workspace cannot show `http` services.
 
 Commands are kept in the chat history and in the container log. A command is stopped after 2 minutes, and a request left unanswered for 10 minutes is dropped.
 

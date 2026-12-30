@@ -24,7 +24,9 @@ export function createApp({ store, auth, config, runClaude, serverMode, containe
       defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:'], styleSrc: ["'self'", "'unsafe-inline'"],
       objectSrc: ["'none'"],
       // Service previews embed the service's own page.
-      frameSrc: ['http:', 'https:'], baseUri: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"],
+      frameSrc: ['http:', 'https:'],
+      // Lets the page test whether this browser can open a service before showing it.
+      connectSrc: ["'self'", 'http:', 'https:'], baseUri: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"],
     },
     strictTransportSecurity: false,
   }));

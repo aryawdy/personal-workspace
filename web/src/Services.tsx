@@ -64,9 +64,6 @@ export function Services({ refresh }: { refresh: number }) {
         </form>
       )}
       {services?.length === 0 && !draft && <p className="muted">No services yet</p>}
-      {previews === 'on' && (
-        <p className="muted">A preview stays blank if this browser cannot open the service's URL, or the site blocks embedding.</p>
-      )}
       <ul className="services">
         {shown?.map((s) => (
           <li key={s.id} className="panel">
@@ -77,14 +74,7 @@ export function Services({ refresh }: { refresh: number }) {
             </div>
             {(s.host || s.tags) && <p className="muted">{[s.host, s.tags].filter(Boolean).join(' · ')}</p>}
             {s.detail && <p className="muted">{s.detail}</p>}
-            {previews === 'on' && s.url && (
-              <div className="preview">
-                {/* Sandboxed so it cannot navigate the workspace away. credentialless (Chrome, Edge) loads it without cookies,
-                    which are otherwise shared with other ports on the same host. */}
-                <iframe {...{ credentialless: 'true' }} src={s.url} title={`Preview of ${s.name}`} loading="lazy" referrerPolicy="no-referrer"
-                  sandbox="allow-scripts allow-same-origin" tabIndex={-1} />
-              </div>
-            )}
+            {previews === 'on' && s.url && !(s.on_server && s.status === 'down') && <Preview key={s.url} service={s} />}
             {s.notes && <p className="notes">{s.notes}</p>}
             <div className="row">
               <button onClick={() => setDraft({ id: s.id, name: s.name, url: s.url, host: s.host, tags: s.tags, notes: s.notes })}>Edit</button>
@@ -93,6 +83,41 @@ export function Services({ refresh }: { refresh: number }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+type PreviewInfo = { urls: string[]; blocked: boolean };
+
+/** Whether this browser gets any answer from the address. The answer itself is not readable. */
+const canOpen = (url: string) =>
+  fetch(url, { mode: 'no-cors', credentials: 'omit', signal: AbortSignal.timeout(6000) }).then(() => true, () => false);
+
+function Preview({ service }: { service: Service }) {
+  const [url, setUrl] = useState('');
+  const [message, setMessage] = useState('Loading preview…');
+
+  useEffect(() => {
+    let current = true;
+    (async () => {
+      const { urls, blocked } = await api<PreviewInfo>('GET', `/services/${service.id}/preview`);
+      if (blocked) return setMessage('This site does not allow previews.');
+      const open = await Promise.all(urls.map(canOpen));
+      if (!current) return;
+      const found = urls.find((_, i) => open[i]);
+      if (found) setUrl(found);
+      else setMessage(`This browser cannot open ${urls.map((u) => new URL(u).host).join(' or ')}.`);
+    })().catch((error: Error) => setMessage(error.message));
+    return () => { current = false; };
+  }, [service.id, service.on_server]);
+
+  if (!url) return <p className="muted">{message}</p>;
+  return (
+    <div className="preview">
+      {/* Sandboxed so it cannot navigate the workspace away. credentialless (Chrome, Edge) loads it without cookies,
+          which are otherwise shared with other ports on the same host. */}
+      <iframe {...{ credentialless: 'true' }} src={url} title={`Preview of ${service.name}`} loading="lazy" referrerPolicy="no-referrer"
+        sandbox="allow-scripts allow-same-origin" tabIndex={-1} />
     </div>
   );
 }

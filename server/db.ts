@@ -13,7 +13,7 @@ export type Card = { id: number; column_id: number; title: string; body: string;
 export type Column = { id: number; board_id: number; name: string; position: number; cards: Card[] };
 export type Service = {
   id: number; name: string; url: string; host: string; tags: string; notes: string;
-  status: 'up' | 'warn' | 'down' | 'unknown'; latency_ms: number | null; checked_at: string | null; detail: string;
+  status: 'up' | 'warn' | 'down' | 'unknown'; latency_ms: number | null; checked_at: string | null; detail: string; on_server: boolean;
 };
 export type ServiceInput = { name: string; url?: string; host?: string; tags?: string; notes?: string };
 export type ToolUse = { name: string; summary: string };
@@ -54,6 +54,7 @@ const SCHEMA = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   // Added after the first release.
   "ALTER TABLE services ADD COLUMN IF NOT EXISTS detail TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE services ADD COLUMN IF NOT EXISTS on_server BOOLEAN NOT NULL DEFAULT false',
   'CREATE INDEX IF NOT EXISTS revisions_page ON revisions (page_id)',
   'CREATE INDEX IF NOT EXISTS columns_board ON columns (board_id)',
   'CREATE INDEX IF NOT EXISTS cards_column ON cards (column_id)',
@@ -223,9 +224,9 @@ export async function openStore({ sql, transaction, close }: Database) {
   }
 
   const deleteService = async (id: number) => { await sql('DELETE FROM services WHERE id = $1', [id]); };
-  const setServiceStatus = async (id: number, url: string, status: Service['status'], latency: number | null, detail = '') => {
+  const setServiceStatus = async (id: number, url: string, status: Service['status'], latency: number | null, detail = '', onServer = false) => {
     // The URL check drops a result for an address that was edited mid-request.
-    await sql('UPDATE services SET status = $1, latency_ms = $2, detail = $3, checked_at = now() WHERE id = $4 AND url = $5', [status, latency, detail, id, url]);
+    await sql('UPDATE services SET status = $1, latency_ms = $2, detail = $3, on_server = $4, checked_at = now() WHERE id = $5 AND url = $6', [status, latency, detail, onServer, id, url]);
   };
 
   // ---- chat

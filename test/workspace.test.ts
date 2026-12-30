@@ -9,7 +9,7 @@ import { claudeEnv, claudeOptions, claudeRunner, type RunClaude } from '../serve
 import { workspaceTools } from '../server/claude/tools.ts';
 import { loadConfig, type Config } from '../server/config.ts';
 import { Conflict, Invalid, openStore } from '../server/db.ts';
-import { checkServices, containerList, probe } from '../server/health.ts';
+import { checkServices, containerList, previewUrls, probe } from '../server/health.ts';
 import { parseChoice } from '../server/claude/models.ts';
 import { commandRunner, createApprovals, type CommandCard } from '../server/remote.ts';
 import { emptyDatabase, emptyStore } from './database.ts';
@@ -262,4 +262,25 @@ test('only known models and effort levels reach Claude', async () => {
   const options = claudeOptions({ ...config, model: 'sonnet' }, await emptyStore(), undefined, { model: 'claude-haiku-5-5', effort: 'low' });
   assert.deepEqual([options.model, options.effort], ['claude-haiku-5-5', 'low']);
   assert.equal(claudeOptions({ ...config, model: 'sonnet' }, await emptyStore()).model, 'sonnet');
+});
+
+test('previews also try the workspace address, but only for containers on this server', () => {
+  const lan = 'http://192.168.0.10:3000/x';
+  assert.deepEqual(previewUrls({ url: lan, on_server: true }, '100.64.0.1'), [lan, 'http://100.64.0.1:3000/x']);
+  assert.deepEqual(previewUrls({ url: lan, on_server: false }, '100.64.0.1'), [lan]);
+  assert.deepEqual(previewUrls({ url: 'https://site.example/', on_server: true }, '100.64.0.1'), ['https://site.example/']);
+  assert.deepEqual(previewUrls({ url: '', on_server: true }, '100.64.0.1'), []);
+});
+
+test('the check notices sites that forbid embedding', async () => {
+  const { createServer } = await import('node:http');
+  const server = createServer((req, res) => {
+    if (req.url === '/blocked') res.setHeader('X-Frame-Options', 'DENY');
+    res.end('ok');
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  assert.equal((await probe(`${base}/blocked`)).blocksEmbedding, true);
+  assert.equal((await probe(`${base}/open`)).blocksEmbedding, false);
+  server.close();
 });

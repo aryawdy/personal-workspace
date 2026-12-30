@@ -3,7 +3,7 @@ import https from 'node:https';
 import type { Store } from './db.ts';
 import type { Execute } from './remote.ts';
 
-export type Probe = { status: 'up' | 'down'; latency: number | null; reason: string };
+export type Probe = { status: 'up' | 'down'; latency: number | null; reason: string; blocksEmbedding?: boolean };
 export type Container = { status: 'up' | 'warn' | 'down'; text: string };
 export type ListContainers = () => Promise<Map<string, Container>>;
 
@@ -22,7 +22,9 @@ export function probe(url: string, timeoutMs = 5000): Promise<Probe> {
       const request = client.request(url, { method: 'GET', rejectUnauthorized: false, signal }, (response) => {
         const latency = Math.round(performance.now() - started);
         const code = response.statusCode ?? 500;
-        done(code < 500 ? { status: 'up', latency, reason: '' } : { status: 'down', latency, reason: `HTTP ${code}` });
+        const { 'x-frame-options': frameOptions, 'content-security-policy': policy } = response.headers;
+        const blocksEmbedding = Boolean(frameOptions) || /frame-ancestors/i.test(String(policy ?? ''));
+        done({ status: code < 500 ? 'up' : 'down', latency, reason: code < 500 ? '' : `HTTP ${code}`, blocksEmbedding });
         response.destroy();
       });
       request.on('error', failed);
@@ -31,6 +33,20 @@ export function probe(url: string, timeoutMs = 5000): Promise<Probe> {
       failed(error as Error);
     }
   });
+}
+
+/**
+ * Addresses to try for a preview. A container on this server is also reachable under the name the
+ * workspace was opened with, which helps when its URL is a LAN address and the browser is elsewhere.
+ */
+export function previewUrls(service: { url: string; on_server: boolean }, workspaceHost: string): string[] {
+  if (!URL.canParse(service.url)) return [];
+  const url = new URL(service.url);
+  const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) || url.hostname === 'localhost';
+  if (!service.on_server || !isIp || url.hostname === workspaceHost) return [url.href];
+  const local = new URL(url);
+  local.hostname = workspaceHost;
+  return [url.href, local.href];
 }
 
 // Run by the website itself, without approval: it is fixed text and only lists containers.
@@ -74,6 +90,6 @@ export async function checkServices(store: Store, list?: ListContainers): Promis
       status = container.status;
       detail = [container.text, page?.reason && `URL not reachable from the website (${page.reason})`].filter(Boolean).join(' · ');
     }
-    await store.setServiceStatus(service.id, service.url, status, page?.latency ?? null, detail);
+    await store.setServiceStatus(service.id, service.url, status, page?.latency ?? null, detail, Boolean(container));
   }));
 }
