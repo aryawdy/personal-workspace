@@ -13,7 +13,7 @@ export type Config = {
   sshHost: string;
   sshUser: string;
   sshPort: number;
-  db: { host: string; port: number; database: string; user: string; password: string };
+  databaseUrl: string;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -22,7 +22,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (password.length < 8) {
     throw new Error('Set WORKSPACE_PASSWORD (8 characters or more) in .env. See .env.example.');
   }
-  if (!env.PGHOST) throw new Error('Set PGHOST to the address of your PostgreSQL server. See .env.example.');
+  const databaseUrl = env.DATABASE_URL ?? '';
+  // The value holds a password, so it is never repeated in the message.
+  if (!/^postgres(ql)?:\/\//.test(databaseUrl) || !URL.canParse(databaseUrl)) {
+    throw new Error('Set DATABASE_URL to postgres://user:password@host:5432/database. Special characters in the password must be URL-encoded.');
+  }
   const sshHost = env.SSH_HOST ?? '';
   const sshUser = env.SSH_USER ?? '';
   // A leading dash would be read by ssh as an option.
@@ -33,13 +37,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sshHost,
     sshUser,
     sshPort: Number(env.SSH_PORT || 22),
-    db: {
-      host: env.PGHOST,
-      port: Number(env.PGPORT || 5432),
-      database: env.PGDATABASE || 'workspace',
-      user: env.PGUSER || 'workspace',
-      password: env.PGPASSWORD ?? '',
-    },
+    databaseUrl,
     password,
     port: Number(env.PORT || 3000),
     host: env.HOST || '127.0.0.1',

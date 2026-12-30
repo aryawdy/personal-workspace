@@ -1,5 +1,4 @@
 import pg from 'pg';
-import type { Config } from './config.ts';
 
 export type Sql = <T = unknown>(text: string, params?: unknown[]) => Promise<T[]>;
 export type Database = {
@@ -46,5 +45,3 @@ export function connect(options: pg.PoolConfig): Database {
     close: () => pool.end(),
   };
 }
-
-export const connectFromConfig = ({ db }: Config) => connect(db);

@@ -7,7 +7,7 @@ import { createApp } from '../server/app.ts';
 import { createAuth } from '../server/auth.ts';
 import { claudeEnv, claudeOptions, claudeRunner, type RunClaude } from '../server/claude/agent.ts';
 import { workspaceTools } from '../server/claude/tools.ts';
-import type { Config } from '../server/config.ts';
+import { loadConfig, type Config } from '../server/config.ts';
 import { Conflict, Invalid, openStore } from '../server/db.ts';
 import { probe } from '../server/health.ts';
 import { commandRunner, createApprovals, type CommandCard } from '../server/remote.ts';
@@ -16,7 +16,7 @@ import { emptyDatabase, emptyStore } from './database.ts';
 const config: Config = {
   password: 'test-password', port: 0, host: '127.0.0.1', dataDir: join(tmpdir(), 'workspace-test'),
   oauthToken: 'test-token', model: '', webAccess: true, cookieSecure: false, sshHost: 'server', sshUser: 'claude', sshPort: 22,
-  db: { host: 'db', port: 5432, database: 'workspace', user: 'workspace', password: 'x' },
+  databaseUrl: 'postgres://workspace:x@db/workspace',
 };
 
 test('editing a page keeps the old version and restore brings it back', async () => {
@@ -81,7 +81,7 @@ test('status check: below 500 is up, 500 and closed ports are down', async () =>
 test('Claude never receives paid API credentials or the site password', async () => {
   const env = claudeEnv(config, {
     Path: '/bin', ANTHROPIC_API_KEY: 'x', ANTHROPIC_AUTH_TOKEN: 'x', ANTHROPIC_BASE_URL: 'x',
-    CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', WORKSPACE_PASSWORD: 'x',
+    CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', WORKSPACE_PASSWORD: 'x', DATABASE_URL: 'x',
   });
   assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'Path']);
 });
@@ -214,4 +214,13 @@ test('columns and cards are added at the end', async () => {
   assert.deepEqual(columns.map((c) => c.name), ['To do', 'Doing', 'Done', 'Later']);
   await store.addCard(columns[3]!.id, 'one');
   assert.equal((await store.addCard(columns[3]!.id, 'two')).position, 1);
+});
+
+test('DATABASE_URL is required, and a bad one is not repeated in the error', () => {
+  const env = (DATABASE_URL?: string) => ({ WORKSPACE_PASSWORD: 'test-password', DATABASE_URL });
+  const url = 'postgres://u:p@db:5432/workspace?sslmode=disable&connect_timeout=10';
+  assert.equal(loadConfig(env(url)).databaseUrl, url);
+  for (const bad of [undefined, '', 'mysql://u:hunter2@db/x', 'u:hunter2@db']) {
+    assert.throws(() => loadConfig(env(bad)), (e: Error) => /DATABASE_URL/.test(e.message) && !e.message.includes('hunter2'));
+  }
 });

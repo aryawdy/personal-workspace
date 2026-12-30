@@ -6,11 +6,7 @@ services:
     restart: always
     environment:
       WORKSPACE_PASSWORD: ${WORKSPACE_PASSWORD:?set WORKSPACE_PASSWORD}
-      PGHOST: ${PGHOST:?set PGHOST to your PostgreSQL address}
-      PGPORT: ${PGPORT:-5432}
-      PGDATABASE: ${PGDATABASE:-workspace}
-      PGUSER: ${PGUSER:-workspace}
-      PGPASSWORD: ${PGPASSWORD:?set PGPASSWORD}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       CLAUDE_MODEL: ${CLAUDE_MODEL:-}
       CLAUDE_WEB_ACCESS: ${CLAUDE_WEB_ACCESS:-on}

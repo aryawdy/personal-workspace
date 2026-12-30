@@ -9,11 +9,11 @@ import { claudeRunner } from './claude/agent.ts';
 import { loadConfig } from './config.ts';
 import { openStore, type Store } from './db.ts';
 import { checkServices } from './health.ts';
-import { connectFromConfig } from './postgres.ts';
+import { connect } from './postgres.ts';
 import { ensureKey, sshExecute } from './remote.ts';
 
 const config = loadConfig();
-const database = connectFromConfig(config);
+const database = connect({ connectionString: config.databaseUrl });
 
 // After a reboot the database may start later than this container.
 async function waitForStore(): Promise<Store> {
@@ -22,7 +22,7 @@ async function waitForStore(): Promise<Store> {
       return await openStore(database);
     } catch (error) {
       const { message, code } = error as Error & { code?: string };
-      console.error(`PostgreSQL at ${config.db.host}:${config.db.port} is not ready: ${message || code}. Trying again in 5 seconds.`);
+      console.error(`PostgreSQL at ${new URL(config.databaseUrl).host} is not ready: ${message || code}. Trying again in 5 seconds.`);
       await sleep(5000);
     }
   }

@@ -12,7 +12,7 @@ Needs Node 24 or newer.
    npx @anthropic-ai/claude-code setup-token
    ```
 
-2. Copy `.env.example` to `.env`, then set `WORKSPACE_PASSWORD`, `CLAUDE_CODE_OAUTH_TOKEN`, `PGHOST` and `PGPASSWORD` (see PostgreSQL below).
+2. Copy `.env.example` to `.env`, then set `WORKSPACE_PASSWORD`, `CLAUDE_CODE_OAUTH_TOKEN` and `DATABASE_URL` (see PostgreSQL below).
 3. `npm install`, `npm run build`, `npm start`, then open http://localhost:3000.
 
 For development, run `npm run dev` and `npm run dev:web` in two terminals and open the Vite address.
@@ -42,7 +42,15 @@ The website keeps its data in a PostgreSQL database of its own and creates the t
 
 3. Restart PostgreSQL: `sudo systemctl restart postgresql`
 
-Then set `PGHOST` and `PGPASSWORD`. If the database is unreachable at startup, the website keeps trying and says why in its log.
+Then set `DATABASE_URL`:
+
+```
+postgres://workspace:<password>@<postgresql-ip>:5432/workspace
+```
+
+Characters such as `@ : / # ? %` in the password must be URL-encoded (`@` becomes `%40`). To use an existing user instead, make it the owner of the database so it can create tables.
+
+If the database is unreachable at startup, the website keeps trying and says why in its log.
 
 ## Homelab (Podman and Portainer)
 
@@ -63,7 +71,7 @@ Then set `PGHOST` and `PGPASSWORD`. If the database is unreachable at startup, t
 3. In Portainer: **Stacks > Add stack > Web editor**, paste `compose.yaml`, then add these under **Environment variables**:
 
    - `WORKSPACE_PASSWORD`
-   - `PGHOST` and `PGPASSWORD`
+   - `DATABASE_URL`
    - `CLAUDE_CODE_OAUTH_TOKEN`
    - `PORT` (only if 3000 is taken)
 
