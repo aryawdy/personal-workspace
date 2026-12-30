@@ -54,28 +54,25 @@ If the database is unreachable at startup, the website keeps trying and says why
 
 ## Homelab (Podman and Portainer)
 
-1. On this PC, pack the project without secrets or data, and copy it to the server:
+Every push to `main` runs the tests, builds the image, publishes it to `ghcr.io/aryawdy/personal-workspace` and then updates `compose.yaml` on the `deploy` branch with the new version. Portainer watches that branch. If the tests or the build fail, nothing is deployed.
 
-   ```
-   tar -czf workspace.tar.gz --exclude=node_modules --exclude=dist --exclude=data --exclude=.env --exclude=.git --exclude=workspace.tar.gz .
-   scp workspace.tar.gz <user>@<server>:
-   ```
+1. Push to `main` and wait for **Test and deploy** to finish under **Actions** on GitHub.
+2. Once only: on GitHub, open **your profile > Packages > personal-workspace > Package settings > Change visibility** and make it public, so the server can pull it without signing in.
+3. In Portainer: **Stacks > Add stack > Git repository**.
 
-2. On the server, build the image. Use the same Podman that Portainer is connected to: if Portainer uses the rootful socket (`/run/podman/podman.sock`), put `sudo` before `podman`.
+   - Repository: `https://github.com/aryawdy/personal-workspace`
+   - Reference: `refs/heads/deploy`
+   - Compose path: `compose.yaml`
+   - GitOps updates: on, **Polling**, every `5m`
 
-   ```
-   mkdir -p workspace && tar -xzf workspace.tar.gz -C workspace
-   podman build -t localhost/personal-workspace:latest workspace
-   ```
-
-3. In Portainer: **Stacks > Add stack > Web editor**, paste `compose.yaml`, then add these under **Environment variables**:
+   Under **Environment variables** add:
 
    - `WORKSPACE_PASSWORD`
    - `DATABASE_URL`
    - `CLAUDE_CODE_OAUTH_TOKEN`
    - `PORT` (only if 3000 is taken)
 
-   Deploy, then open `http://<server>:3000`.
+   Deploy, then open `http://<server>:3000`. When replacing an older stack, remove it first without removing its volumes, and give the new one the same name so it keeps the `workspace-data` volume.
 
 4. So the container starts again after a reboot, run once on the server.
 
@@ -92,7 +89,7 @@ If the database is unreachable at startup, the website keeps trying and says why
    loginctl enable-linger $USER
    ```
 
-To update, repeat steps 1 and 2, then in Portainer recreate the container with **Re-pull image** turned off.
+To update, push to `main`. To go back to an older version, revert the change on `main` and push. The image is for x86-64 servers.
 
 Plain HTTP sends your password unencrypted, so use it over Tailscale or behind an HTTPS reverse proxy (then set `COOKIE_SECURE=on`). Do not expose it to the internet.
 
