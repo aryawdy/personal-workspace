@@ -1,7 +1,7 @@
 # The deploy branch holds a copy of this file with the exact image version. Portainer uses that one.
 services:
   workspace:
-    image: ghcr.io/aryawdy/personal-workspace:58d836c276d9538ce97d81443998f44fdc0e7e88
+    image: ghcr.io/aryawdy/personal-workspace:1c3c8ca4304c4e37475bd7116b3372947b2f386a
     restart: always
     environment:
       PORT: ${PORT:-3000}
