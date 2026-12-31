@@ -28,6 +28,7 @@ async function waitForStore(): Promise<Store> {
   }
 }
 const store = await waitForStore();
+await store.interruptRuns();
 const auth = createAuth(config.password, await store.setting('cookie_secret', () => randomBytes(32).toString('hex')));
 const serverMode = config.sshHost && config.sshUser
   ? { execute: sshExecute(config), target: `${config.sshUser}@${config.sshHost}`, publicKey: ensureKey(config) }

@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../server/app.ts';
 import { createAuth } from '../server/auth.ts';
 import { claudeEnv, claudeOptions, claudeRunner, type RunClaude } from '../server/claude/agent.ts';
@@ -12,6 +13,7 @@ import { Conflict, Invalid, openStore } from '../server/db.ts';
 import { checkServices, containerList, previewUrls, probe } from '../server/health.ts';
 import { parseChoice } from '../server/claude/models.ts';
 import { commandRunner, createApprovals, type CommandCard } from '../server/remote.ts';
+import { createRuns, type RunEvent, type Runs } from '../server/runs.ts';
 import { emptyDatabase, emptyStore } from './database.ts';
 
 const config: Config = {
@@ -140,11 +142,106 @@ test('API needs a session, and chat stores the streamed reply', async () => {
   assert.equal((await app.request('/api/pages/999', { headers })).status, 404);
 
   const chat = (await (await post('/api/chat', { title: 'hi' })).json()) as { id: number };
-  const stream = await (await post(`/api/chat/${chat.id}/messages`, { text: 'hi' })).text();
+  const events = await app.request('/api/runs/events', { headers });
+  assert.equal((await post(`/api/chat/${chat.id}/messages`, { text: 'hi' })).status, 201);
+  const stream = await readUntil(events, '"done"');
+  assert.match(stream, /"snapshot"/);
   assert.match(stream, /"Hello"/);
-  assert.match(stream, /"done"/);
   assert.deepEqual((await store.listMessages(chat.id)).map((m) => m.content), ['hi', 'Hello']);
   assert.equal((await store.getConversation(chat.id)).session_id, 'session-1');
+});
+
+/** Reads server-sent events until the text appears, then disconnects. */
+async function readUntil(response: Response, text: string): Promise<string> {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let seen = '';
+  while (!seen.includes(text)) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    seen += value;
+  }
+  await reader.cancel();
+  return seen;
+}
+
+/** Resolves with the first event that matches. */
+const nextEvent = (runs: Runs, match: (event: RunEvent) => boolean) => new Promise<RunEvent>((resolve) => {
+  const off = runs.subscribe((event) => {
+    if (!match(event)) return;
+    off();
+    resolve(event);
+  });
+});
+const statusIs = (status: string) => (event: RunEvent) => event.type === 'run' && event.run.status === status;
+
+test('a run records its steps, their targets, tokens and model', async () => {
+  const store = await emptyStore();
+  const page = await store.createPage({ title: 'Proxmox', section: 'homelab' });
+  const runs = createRuns(store, async function* () {
+    yield { type: 'model', model: 'claude-opus-5-6' };
+    yield { type: 'tool', id: 'a', tool: { name: 'read page', summary: String(page.id) }, input: { page_id: page.id } };
+    yield { type: 'tool_end', id: 'a', failed: false };
+    yield { type: 'tool', id: 'b', tool: { name: 'WebSearch', summary: 'x' }, input: { query: 'x' } };
+    yield { type: 'tool_end', id: 'b', failed: true };
+    yield { type: 'usage', input: 10, output: 5 };
+  });
+  const chat = await store.createConversation('x');
+  const finished = nextEvent(runs, statusIs('done'));
+  await runs.start(chat, 'go', null, {});
+  await assert.rejects(runs.start(chat, 'again', null, {}), Conflict);
+  await finished;
+  await delay(20);
+  const [run] = await store.listRuns();
+  assert.deepEqual([run!.status, run!.model, run!.input_tokens, run!.output_tokens], ['done', 'claude-opus-5-6', 10, 5]);
+  assert.deepEqual(run!.steps.map((s) => [s.kind, s.summary, s.failed]), [['pages', 'Proxmox', false], ['web', 'x', true]]);
+  assert.ok(run!.ended_at && run!.steps.every((s) => s.ended_at));
+  assert.deepEqual((await store.listMessages(chat.id)).map((m) => m.run_id), [run!.id, run!.id]);
+});
+
+test('a run waits for approval, and other runs go on meanwhile', async () => {
+  const store = await emptyStore();
+  const ran: string[] = [];
+  const runs = createRuns(store, async function* ({ run }) {
+    if (run) await run('uptime', 'Check load');
+    yield { type: 'text', text: 'ok' };
+  }, async (command) => (ran.push(command), { exit: 0, output: '' }));
+  const waiting = nextEvent(runs, statusIs('waiting'));
+  await runs.start(await store.createConversation('server', true), 'load?', null, {});
+  await waiting;
+  const other = nextEvent(runs, statusIs('done'));
+  await runs.start(await store.createConversation('normal'), 'hi', null, {});
+  await other;
+  assert.deepEqual(ran, []);
+  const snapshot = runs.snapshot();
+  assert.ok(snapshot.type === 'snapshot' && snapshot.live.length === 1);
+  const finished = nextEvent(runs, statusIs('done'));
+  runs.decide(snapshot.live[0]!.commands[0]!.id, true);
+  const event = await finished;
+  assert.deepEqual(ran, ['uptime']);
+  assert.ok(event.type === 'run');
+  assert.deepEqual(event.run.steps.map((s) => s.kind), ['wait', 'homelab']);
+});
+
+test('stopping a run denies its command, and a restart closes runs that were cut off', async () => {
+  const store = await emptyStore();
+  const ran: string[] = [];
+  const runs = createRuns(store, async function* ({ run }) {
+    yield { type: 'text', text: await run!('reboot', '') };
+  }, async (command) => (ran.push(command), { exit: 0, output: '' }));
+  const waiting = nextEvent(runs, statusIs('waiting'));
+  const chat = await store.createConversation('server', true);
+  const { id } = await runs.start(chat, 'reboot', null, {});
+  await waiting;
+  const stopped = nextEvent(runs, statusIs('stopped'));
+  assert.equal(runs.stop(id), true);
+  await stopped;
+  assert.deepEqual(ran, []);
+  assert.equal(runs.stop(id), false);
+
+  await store.createRun(chat, 'cut off', {});
+  await store.interruptRuns();
+  const [run] = await store.listRuns();
+  assert.deepEqual([run!.status, run!.ended_at], ['stopped', null]);
 });
 
 test('a command runs only after approval', async () => {

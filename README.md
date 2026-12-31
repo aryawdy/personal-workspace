@@ -103,6 +103,14 @@ Status checks run from inside the container, so `localhost` in a service URL mea
 - This is for you alone. Anthropic does not allow offering your plan to other people.
 - The token lasts one year. Run `setup-token` again when it expires.
 
+## Agents
+
+The first page shows every run: one reply by Claude, from your message to its end. Where a figure stands is what it is working on: the shelf is pages, the wall board is boards, the window is the web, the rack is the homelab, the desk is thinking. An agent that needs your approval comes to the yellow mat. The lights on the rack are your services. Each chat keeps its own figure.
+
+Open a run to see its steps, how long each took, the model and the tokens. Several chats can work at the same time, all within your plan's limits.
+
+Runs belong to the server: closing the tab does not stop them. Use **Stop** in the chat. Restarting the website does stop them, and they are then marked as cut off. Deleting a chat deletes its runs.
+
 ## What Claude can do
 
 In a normal chat: read, create and edit pages, boards and service entries, and search and read the web. No shell, no file access, no deleting. Server mode (below) is separate. Page edits are kept in History; card and service edits are not.
@@ -140,7 +148,7 @@ Commands are kept in the chat history and in the container log. A command is sto
 
 ## Backup
 
-Pages, boards, services and chats are in PostgreSQL. On the PostgreSQL server:
+Pages, boards, services, chats and runs are in PostgreSQL. On the PostgreSQL server:
 
 ```
 sudo -u postgres pg_dump -Fc workspace > workspace.dump

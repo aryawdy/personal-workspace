@@ -1,12 +1,12 @@
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import { useEffect, useState, type DependencyList, type FormEvent } from 'react';
+import { memo, useEffect, useState, type DependencyList, type FormEvent } from 'react';
 import { api } from './api.ts';
 
-export function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const html = DOMPurify.sanitize(marked.parse(text, { async: false, breaks: true }), { FORBID_TAGS: ['style', 'form'] });
   return <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
-}
+});
 
 /** Loads a GET endpoint and reloads whenever a dependency changes. */
 export function useData<T>(path: string, deps: DependencyList) {

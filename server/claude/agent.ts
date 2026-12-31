@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.ts';
 import type { Store, ToolUse } from '../db.ts';
-import type { CommandCard, RunCommand } from '../remote.ts';
+import type { RunCommand } from '../remote.ts';
 import type { Choice } from './models.ts';
 import { workspaceServer } from './tools.ts';
 
@@ -67,11 +67,12 @@ export function claudeOptions(config: Config, store: Store, run?: RunCommand, ch
 
 export type ChatEvent =
   | { type: 'text'; text: string }
-  | { type: 'tool'; tool: ToolUse }
+  | { type: 'tool'; id: string; tool: ToolUse; input: Record<string, unknown> }
+  | { type: 'tool_end'; id: string; failed: boolean }
+  | { type: 'model'; model: string }
+  | { type: 'usage'; input: number; output: number }
   | { type: 'notice'; text: string }
-  | { type: 'command'; command: CommandCard }
-  | { type: 'error'; text: string }
-  | { type: 'done' };
+  | { type: 'error'; text: string };
 
 export type Turn = { prompt: string; sessionId: string | null; signal: AbortController; run?: RunCommand; choice?: Choice };
 export type RunClaude = (turn: Turn, onSession: (id: string) => Promise<void>) => AsyncIterable<ChatEvent>;
@@ -110,6 +111,7 @@ export function claudeRunner(config: Config, store: Store): RunClaude {
       for await (const message of messages) {
         if (message.type === 'system' && message.subtype === 'init') {
           await onSession(message.session_id);
+          yield { type: 'model', model: message.model };
         } else if (message.type === 'stream_event') {
           const event = message.event;
           if (event.type === 'content_block_start' && event.content_block.type === 'text' && hasText) {
@@ -126,13 +128,22 @@ export function claudeRunner(config: Config, store: Store): RunClaude {
           }
           for (const block of message.message.content) {
             // Commands show as their own approval cards.
-            if (block.type === 'tool_use' && !block.name.endsWith('run_on_server')) yield { type: 'tool', tool: toolUse(block.name, block.input) };
+            if (block.type === 'tool_use' && !block.name.endsWith('run_on_server')) {
+              yield { type: 'tool', id: block.id, tool: toolUse(block.name, block.input), input: (block.input ?? {}) as Record<string, unknown> };
+            }
+          }
+        } else if (message.type === 'user' && Array.isArray(message.message.content)) {
+          for (const block of message.message.content) {
+            if (block.type === 'tool_result') yield { type: 'tool_end', id: block.tool_use_id, failed: block.is_error === true };
           }
         } else if (message.type === 'rate_limit_event') {
           const info = message.rate_limit_info;
           if (info.status === 'rejected') yield { type: 'notice', text: limitMessage(info.resetsAt) };
           if (info.isUsingOverage) yield { type: 'notice', text: 'This reply is using paid extra usage. Turn it off in claude.ai settings if you only want plan usage.' };
-        } else if (message.type === 'result' && message.is_error && !failed) {
+        } else if (message.type === 'result') {
+          const { input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens } = message.usage;
+          yield { type: 'usage', input: input_tokens + cache_creation_input_tokens + cache_read_input_tokens, output: output_tokens };
+          if (!message.is_error || failed) continue;
           failed = true;
           yield { type: 'error', text: message.subtype === 'error_max_turns' ? 'Claude stopped after too many steps.' : 'Claude could not finish this reply.' };
         }

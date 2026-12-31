@@ -65,7 +65,10 @@ export function Sidebar({ refresh, current, pageId, onChanged }: Props) {
             </form>
           )}
           <nav>
-            {link('#/services', 'Homelab services')}
+            <ul>
+              <li><a href="#/" aria-current={/^#\/(page|board|services)/.test(current) ? undefined : 'page'}>Agents</a></li>
+              <li>{link('#/services', 'Homelab services')}</li>
+            </ul>
             {SECTION_LIST.map((s) => (
               <section key={s}>
                 <h2>{SECTION_NAMES[s]}</h2>

@@ -17,8 +17,18 @@ export type Service = {
 };
 export type ServiceInput = { name: string; url?: string; host?: string; tags?: string; notes?: string };
 export type ToolUse = { name: string; summary: string };
-export type Message = { id: number; role: 'user' | 'assistant'; content: string; tools: ToolUse[]; commands: CommandCard[]; created_at: string };
+export type Message = { id: number; role: 'user' | 'assistant'; content: string; tools: ToolUse[]; commands: CommandCard[]; run_id: number | null; created_at: string };
 export type Conversation = { id: number; title: string; session_id: string | null; server: boolean; updated_at: string };
+
+/** What a step works on. `wait` is time spent waiting for your approval. */
+export type StepKind = 'pages' | 'boards' | 'web' | 'homelab' | 'wait' | 'other';
+export type Step = { id: string; kind: StepKind; name: string; summary: string; started_at: string; ended_at: string | null; failed: boolean };
+export type RunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped';
+/** One reply by Claude, from your message to its end. */
+export type Run = {
+  id: number; conversation_id: number; server: boolean; prompt: string; status: RunStatus; model: string; effort: string; error: string;
+  steps: Step[]; input_tokens: number; output_tokens: number; started_at: string; ended_at: string | null;
+};
 
 export class NotFound extends Error {}
 export class Conflict extends Error {}
@@ -52,9 +62,17 @@ const SCHEMA = [
     id ${ID}, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL, content TEXT NOT NULL, tools JSON NOT NULL DEFAULT '[]', commands JSON NOT NULL DEFAULT '[]',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS runs (
+    id ${ID}, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    prompt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'running', model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '', steps JSON NOT NULL DEFAULT '[]',
+    input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ)`,
   // Added after the first release.
   "ALTER TABLE services ADD COLUMN IF NOT EXISTS detail TEXT NOT NULL DEFAULT ''",
   'ALTER TABLE services ADD COLUMN IF NOT EXISTS on_server BOOLEAN NOT NULL DEFAULT false',
+  'ALTER TABLE messages ADD COLUMN IF NOT EXISTS run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL',
+  'CREATE INDEX IF NOT EXISTS runs_conversation ON runs (conversation_id)',
   'CREATE INDEX IF NOT EXISTS revisions_page ON revisions (page_id)',
   'CREATE INDEX IF NOT EXISTS columns_board ON columns (board_id)',
   'CREATE INDEX IF NOT EXISTS cards_column ON cards (column_id)',
@@ -241,11 +259,29 @@ export async function openStore({ sql, transaction, close }: Database) {
     await sql('UPDATE conversations SET session_id = $1 WHERE id = $2', [sessionId, id]);
   };
   const listMessages = (conversationId: number) => sql<Message>('SELECT * FROM messages WHERE conversation_id = $1 ORDER BY id', [conversationId]);
-  async function addMessage(conversationId: number, role: 'user' | 'assistant', content: string, tools: ToolUse[] = [], commands: CommandCard[] = []) {
-    await sql('INSERT INTO messages (conversation_id, role, content, tools, commands) VALUES ($1, $2, $3, $4, $5)',
-      [conversationId, role, content, JSON.stringify(tools), JSON.stringify(commands)]);
+  async function addMessage(conversationId: number, role: 'user' | 'assistant', content: string, tools: ToolUse[] = [], commands: CommandCard[] = [], runId: number | null = null) {
+    await sql('INSERT INTO messages (conversation_id, role, content, tools, commands, run_id) VALUES ($1, $2, $3, $4, $5, $6)',
+      [conversationId, role, content, JSON.stringify(tools), JSON.stringify(commands), runId]);
     await sql('UPDATE conversations SET updated_at = now() WHERE id = $1', [conversationId]);
   }
+
+  // ---- runs
+  async function createRun({ id, server }: Conversation, prompt: string, choice: { model?: string; effort?: string }): Promise<Run> {
+    const run = await one<Omit<Run, 'server'>>('Run', 'INSERT INTO runs (conversation_id, prompt, model, effort, started_at) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [id, prompt.slice(0, 300), choice.model ?? '', choice.effort ?? '', new Date().toISOString()]);
+    return { ...run, server };
+  }
+  const saveRun = async (run: Run) => {
+    await sql('UPDATE runs SET status = $1, model = $2, error = $3, steps = $4, input_tokens = $5, output_tokens = $6, ended_at = $7 WHERE id = $8',
+      [run.status, run.model, run.error, JSON.stringify(run.steps), run.input_tokens, run.output_tokens, run.ended_at, run.id]);
+  };
+  /** Newest first, 50 at a time. */
+  const listRuns = (before = 2 ** 31 - 1) => sql<Run>(`SELECT runs.*, conversations.server FROM runs
+    JOIN conversations ON conversations.id = runs.conversation_id WHERE runs.id < $1 ORDER BY runs.id DESC LIMIT 50`, [before]);
+  /** For startup: nothing is working yet, so anything still marked as active was cut off. When it ended is not known. */
+  const interruptRuns = async () => {
+    await sql("UPDATE runs SET status = 'stopped', error = 'The website restarted during this run.' WHERE status IN ('running', 'waiting')");
+  };
 
   return {
     close,
@@ -253,5 +289,6 @@ export async function openStore({ sql, transaction, close }: Database) {
     listBoards, getBoard, createBoard, deleteBoard, addColumn, addCard, updateCard, deleteCard,
     listServices, getService, addService, updateService, deleteService, setServiceStatus,
     listConversations, getConversation, createConversation, deleteConversation, setSession, listMessages, addMessage,
+    createRun, saveRun, listRuns, interruptRuns,
   };
 }
